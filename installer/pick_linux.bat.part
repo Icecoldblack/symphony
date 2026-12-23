@@ -1,0 +1,8 @@
+rem Pick a Linux that has apt: the default one first, then any Ubuntu or Debian.
+set "WSL_UTF8=1"
+set "DISTRO="
+wsl -e sh -c "command -v apt-get" >nul 2>&1
+if not errorlevel 1 goto run
+for /f "delims=" %%D in ('wsl -l -q ^| findstr /i "ubuntu debian"') do (
+  if not defined DISTRO set "DISTRO=-d %%D"
+)
