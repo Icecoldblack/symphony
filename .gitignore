@@ -1,0 +1,20 @@
+# Private: never commit these
+spotify.json
+voiceprint*.json
+log.txt
+symphony-log.txt
+
+# Downloaded or built
+dist/
+voices/
+*.onnx
+*.onnx.json
+training/cache/
+training/data/
+training/wakeword.npz
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/

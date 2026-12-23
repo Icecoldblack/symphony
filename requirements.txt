@@ -1,0 +1,6 @@
+# These go into OpenJarvis's own Python environment. NumPy and httpx come with it.
+faster-whisper==1.2.1
+av>=11,<19
+pyopen-wakeword==1.1.0
+piper-tts==1.9.2
+sherpa-onnx==2.0.4
