@@ -104,7 +104,7 @@ You need Windows 10 or 11, WSL2 with Ubuntu or Debian, about 20 GB free, and 16 
 Running setup again updates her and keeps your voice and Spotify sign in.
 
 The full install from an empty computer has only been tested with stand ins for the big downloads.
-The version I use every day was installed in smaller steps.
+The version on my laptop was installed in smaller steps.
 
 ## Make it yours
 
