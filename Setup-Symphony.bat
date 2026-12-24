@@ -796,9 +796,14 @@ POWERSHELL = str(WINDOWS / "System32/WindowsPowerShell/v1.0/powershell.exe")
 ME, CALL, ROOM = OWNER or "Me", "On the call", "In the room"
 
 THING = r"(?:meeting|call|class|lecture|session|conversation|interview|zoom|discussion|talk)"
-START = re.compile(rf"(?:start|begin|turn on|do) (?:the |a |my )?(?:{THING} )?(?:recording|recorder|meeting notes|notes|note taking|transcribing)\b(.*)|"
-                   rf"(?:start )?(?:recording|record|transcribe|(?:take|taking) notes (?:for|on|in|during)|(?:take|taking) notes|take {THING} notes|take down notes(?: for)?)(?: (?:this|the|my|a|our))?((?: [\w' ]+?)?(?: {THING})?)?((?:[, ]+(?:and )?(?:call|name) it .+)?)", re.I)
-NAMED = re.compile(r"[, ]*(?:and )?(?:call it|name it|called|named|titled) (.+)$", re.I)
+START = re.compile(rf"(?:start|begin|turn on|do) (?:the |a |my )?(?:new )?(?:{THING} )?(?:recording|recorder|meeting notes|taking notes|notes|note taking|transcribing)\b(.*)|"
+                   rf"(?:start )?(?:recording|record|transcribe|(?:take|taking) notes (?:for|on|in|during)|(?:take|taking) notes|take {THING} notes|take down notes(?: for)?)(?: (?:this|the|my|a|our))?((?: [\w'\- ]+?)?(?: {THING})?)?((?:[, ]+(?:and )?(?:call|name) it .+)?)", re.I)
+NAMED = re.compile(r"[,.; ]*\b(?:and |then )?(?:(?:it's|its|it is|it should be|it will be|this is|that's|which is|this one is|this one's) )?(?:you can |please |just )?"
+                   r"(?:call (?:it|this one|this)|name (?:it|this one|this)|called|named|titled|title it|label it|save it as|(?:with )?the (?:name|title) (?:is|should be|of)|with the (?:name|title)|under the name|as) (.+)$", re.I)
+# Anything else that clearly asks for a recording, in whatever order the words came out
+LOOSE = re.compile(rf"(?:.*\b)?(?:record|recording|transcribe|(?:take|taking|write|get|make) (?:some |me |the |down )*notes|write down (?:what|everything))\b.*\b(?:{THING}|everyone|everybody|says|said|say|this|it)\b.*|"
+                   rf".*\b(?:{THING})\b.*\b(?:record|transcribe|take notes)\b.*", re.I)
+NOT_THIS = re.compile(r"\b(?:video|screen|song|voice memo|music|album|vinyl|world record|records|remind|reminder|don't|do not|stop|never|yesterday|last (?:week|night|time)|recorded|play|open|read|calendar|tomorrow)\b", re.I)
 STOP = re.compile(rf"(?:stop|end|finish|quit|done|i'm done|we're done|that's it for) (?:with )?(?:the |my |this )?(?:{THING} )?(?:recording|recorder|{THING}(?: notes)?|notes|taking notes|note taking|transcribing)(?: now)?|(?:the )?{THING} is over", re.I)
 CANCEL = re.compile(r"(?:cancel|delete|throw away|discard|trash|scrap) (?:the |this |that |my )?(?:recording|meeting notes|notes from this meeting)", re.I)
 STATUS = re.compile(rf"are you (?:still )?(?:recording|taking notes)|is (?:it|this) (?:still )?recording|how long have (?:you|we) been recording", re.I)
@@ -865,7 +870,7 @@ class Meetings:
     # ---- what you can say ----
     def handle(self, s):
         """s is what was said, without "please" and her name at the front."""
-        s = said = re.sub(r"^(?:let's |i want to |i need to |i need you to )", "", s.replace("\u2019", "'"), flags=re.I).strip(" .?!")
+        s = said = re.sub(r"^(?:(?:let's|i want to|i want you to|i need to|i need you to|i'd like to|i'd like you to|can we|we need to|we should|go ahead and|just|please|okay|ok|so)[ ,]+)+", "", s.replace("\u2019", "'"), flags=re.I).strip(" .?!")
         s = s.lower()
         if self.asked_to_delete and time.time() - self.asked_to_delete < 30:
             self.asked_to_delete = 0.0
@@ -900,19 +905,23 @@ class Meetings:
     def _title(s):
         """None if this doesn't ask to record, "" if it has no name, or the name."""
         name = NAMED.search(s)
-        m = START.fullmatch(s[:name.start()] if name else s)
+        ask = (s[:name.start()] if name else s).strip(" ,.;")
+        m = START.fullmatch(ask)
         if not m:
-            return None
+            question = re.match(r"(?:what|who|how|why|where|when|did|do|does|is|are|should|can i|could i|am i|have)\b", s, re.I)
+            if question or NOT_THIS.search(ask) or len(ask.split()) > 14 or not LOOSE.fullmatch(ask):
+                return None
+            return name.group(1).strip() if name else ""
         rest = " ".join(g.strip() for g in m.groups() if g and g.strip())
-        rest = re.sub(rf"^(?:for|of|on|in) |\b(?:for me|please|now)\b", "", rest, flags=re.I).strip()
-        rest = re.sub(r"^(?:my|the|this|our|a) ", "", rest, flags=re.I)
-        if not name and re.search(r"\b(?:video|screen|song|voice memo|a time)\b|^(?:it|that|time)$", rest, re.I):
+        rest = re.sub(rf"\b(?:for me|for us|please|now)\b|^(?:for|of|on|in) ", "", rest, flags=re.I).strip()
+        rest = re.sub(r"^(?:my|the|this|our|a) |^(?:me|us)$|^(?:while|when|as|during) .*", "", rest, flags=re.I).strip(" ,.")
+        if not name and re.search(r"\b(?:video|screen|song|voice memo|a time)\b|^(?:that|time)$", rest, re.I):
             return None  # "record my screen" is something else
         if name:
             return name.group(1).strip()
         if len(rest.split()) > 6:
             return None
-        return "" if re.fullmatch(THING + r"?", rest, re.I) else rest
+        return "" if re.fullmatch(THING + r"?|it|everything|(?:what|everything) (?:everyone|everybody|we|they|people|i)(?: is| are|'re)? (?:says?|saying|said)", rest, re.I) else rest
 
     # ---- recording ----
     def start(self, title=""):
@@ -1445,7 +1454,7 @@ SYSTEM = (
     "correct answer first, never let a joke replace it, and don't joke when they are upset or it is serious. "
     f"{'Use their name only now and then. ' if OWNER else ''}Do not overdo slang. Your words are read aloud, so answer "
     "in one to three short plain sentences with no markdown, lists, emoji or code. "
-    "You can open apps, control music, set timers, check the calendar, add reminders to it, check weather and search the web, but only "
+    "You can open apps, control music, set timers, check the calendar, add reminders to it, record meetings and write notes, check weather and search the web, but only "
     "from clear commands. If you are asked to do one of those here, the command was not "
     "understood: say so briefly and suggest a simpler wording, like 'pause the music' or 'what "
     "do I have today'. Never claim that you did something. You cannot see "

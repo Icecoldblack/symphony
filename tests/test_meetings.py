@@ -213,6 +213,31 @@ STARTS = {
 }
 
 
+# Said out loud, the words come out in any order
+LOOSE = {
+    "Record this meeting it's called test one": "test one", "Record this meeting, its called test one": "test one", "Record this meeting. It's called Test One.": "Test One",
+    "Record this and name it budget": "budget", "Record this, the name is budget talk": "budget talk", "Can we record this meeting": "", "I want you to record this": "",
+    "I need you to take notes for me": "", "Start recording this and call this one standup": "standup", "Record the meeting and save it as team sync": "team sync",
+    "Record what everyone says": "", "Write down what everyone is saying": "", "This is a meeting, record it": "", "I'm in a meeting, take notes": "",
+    "We're starting a meeting, can you record": "", "My class is starting, record it please": "", "Take some notes for this meeting": "", "Write notes for this call": "",
+    "Go ahead and record": "", "Start recording now": "", "Record this conversation titled plans": "plans", "Record it": "", "Make notes of this meeting": "",
+    "Start recording with the name project kickoff": None,
+}
+LOOSE.update({"Record this meeting its called Test two": "test two", "Start a new recording": "", "Begin taking notes": "", "Record the e-board meeting": "e-board meeting",
+              "Can you take notes while we talk in this meeting": "", "Record my meeting and it's called weekly sync": "weekly sync", "Record this test one": "test one"})
+LOOSE["Start recording with the name project kickoff"] = "project kickoff"
+
+
+@pytest.mark.parametrize("said, title", LOOSE.items())
+def test_natural_ways_to_start(world, said, title):
+    from skills import Skills
+    reply = world.handle(Skills.tidy(said, lower=False))
+    assert reply and reply.startswith("Recording ")
+    assert world.on["title"].lower() == (title or "Meeting").lower()
+    world.stop()
+    world.writing.join(5)
+
+
 @pytest.mark.parametrize("said, title", STARTS.items())
 def test_ways_to_start(said, title):
     s = said.removeprefix("let's ")
@@ -221,7 +246,9 @@ def test_ways_to_start(said, title):
 
 @pytest.mark.parametrize("said", ["what do you remember", "take a note that i like tea", "play the recording by drake", "record my screen", "start a timer", "start spotify",
                                   "note that my locker is 212", "who holds the record for most goals", "remind me to record the meeting", "record a video", "start work mode",
-                                  "schedule a meeting with tim on friday", "what is a transcript", "open notepad", "turn on do not disturb"])
+                                  "schedule a meeting with tim on friday", "what is a transcript", "open notepad", "can you record meetings", "how do i record a meeting", "don't record this", "should i record this meeting", "did you record that",
+                                  "play this record", "remind me to take notes in class", "put record this on my calendar", "what is the world record for this", "read me my notes from class", "write a story about a meeting",
+                                  "i recorded this yesterday", "who said this", "write me a poem about this", "turn on do not disturb"])
 def test_other_things_do_not_start_a_recording(world, said):
     world.handle(said)
     assert not world.on
