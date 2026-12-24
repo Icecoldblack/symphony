@@ -20,7 +20,7 @@ foreach ($place in 'Desktop', 'Startup') {
         $s.WindowStyle = 7
     }
     $s.WorkingDirectory = $app
-    $s.IconLocation = (Join-Path $system 'SndVol.exe') + ',0'
+    $s.IconLocation = (Join-Path $app 'symphony.ico') + ',0'
     $s.Description = 'Start or restart Symphony'
     $s.Save()
     if (Test-Path $link) { $old | Remove-Item }

@@ -37,9 +37,10 @@ def main(folder=None):
     files += [pack_text(f"app/{n}", f"$S/{n}") for n in ("run.sh", "calendar_script.gs")]
     files += [pack_text(f"windows/{n}", f"$APPDIR/{n}") for n in ("popup.ps1", "popup_basic.ps1", "keeper.ps1", "shortcuts.ps1")]
 
-    # The wake word model is not text, so it is stored as base64
-    model = base64.b64encode((ROOT / "app/wakeword.npz").read_bytes()).decode()
-    files.append(f"base64 -d > \"$S/wakeword.npz\" <<'{END}'\n" + "\n".join(textwrap.wrap(model, 120)) + f"\n{END}\n")
+    # The wake word model and the icon are not text, so they are stored as base64
+    for source, target in (("app/wakeword.npz", "$S/wakeword.npz"), ("windows/symphony.ico", "$APPDIR/symphony.ico")):
+        data = base64.b64encode((ROOT / source).read_bytes()).decode()
+        files.append(f"base64 -d > \"{target}\" <<'{END}'\n" + "\n".join(textwrap.wrap(data, 120)) + f"\n{END}\n")
 
     # Windows batch files need Windows line endings, so sed adds them
     launcher = read("windows/Hey-Symphony.template.bat").replace("{{PICK_LINUX}}", pick_linux)
