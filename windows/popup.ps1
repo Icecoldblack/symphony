@@ -28,7 +28,7 @@ public class IslandView : FrameworkElement
     bool wordy;
     public bool Wanted;
     public string Mode = "listen";
-    public Action Closed;
+    public Action Closed, Stopped;
 
     // While a meeting is recorded, the island shrinks to a red dot and a clock instead of hiding
     double small, drawn;
@@ -40,14 +40,14 @@ public class IslandView : FrameworkElement
     {
         get
         {
-            if (!Recording || Wanted || small < 0.995 || Math.Abs(vw) + Math.Abs(vshow) > 0.05) return false;
+            if (!Recording || Wanted || IsMouseOver || hover > 0.01 || small < 0.995 || Math.Abs(vw) + Math.Abs(vshow) > 0.05) return false;
             return clock.Elapsed.TotalSeconds - drawn < 0.25;
         }
     }
     FormattedText Time()
     {
         int s = (int)Math.Max(0, clock.Elapsed.TotalSeconds - recorded);
-        string x = s >= 3600 ? string.Format("{0}:{1:00}:{2:00}", s / 3600, s / 60 % 60, s % 60) : string.Format("{0}:{1:00}", s / 60, s % 60);
+        string x = hover > 0.5 ? "Stop" : s >= 3600 ? string.Format("{0}:{1:00}:{2:00}", s / 3600, s / 60 % 60, s % 60) : string.Format("{0}:{1:00}", s / 60, s % 60);
         return new FormattedText(x, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Face, 15, Brushes.White,
             VisualTreeHelper.GetDpi(this).PixelsPerDip);
     }
@@ -150,6 +150,11 @@ public class IslandView : FrameworkElement
             dc.DrawEllipse(Paint((byte)(255 * beat), 255, 59, 48), null, new Point(at, p.Y + (small > 0.5 ? p.Height / 2 : 13)), 3.2 + 1.8 * small, 3.2 + 1.8 * small);
             if (small > 0.5)
             {
+                if (hover > 0.5)  // the dot turns into a stop button under the mouse
+                {
+                    dc.DrawRoundedRectangle(Black, null, new Rect(at - 7, p.Y + p.Height / 2 - 7, 14, 14), 0, 0);
+                    dc.DrawRoundedRectangle(Paint(255, 255, 59, 48), null, new Rect(at - 5, p.Y + p.Height / 2 - 5, 10, 10), 2, 2);
+                }
                 dc.PushOpacity(Math.Min(1, small * 2 - 1));
                 FormattedText time = Time();
                 dc.DrawText(time, new Point(p.X + 33, p.Y + p.Height / 2 - time.Height / 2));
@@ -198,11 +203,12 @@ public class IslandView : FrameworkElement
     }
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        Cursor = small < 0.5 && (e.GetPosition(this) - Cross(Pill())).Length < 16 ? Cursors.Hand : Cursors.Arrow;
+        Cursor = small >= 0.5 || (e.GetPosition(this) - Cross(Pill())).Length < 16 ? Cursors.Hand : Cursors.Arrow;
     }
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
-        if (small < 0.5 && (e.GetPosition(this) - Cross(Pill())).Length < 16 && Closed != null) Closed();
+        if (small >= 0.5) { if (Recording && Stopped != null) Stopped(); return; }
+        if ((e.GetPosition(this) - Cross(Pill())).Length < 16 && Closed != null) Closed();
     }
 }
 
@@ -215,8 +221,12 @@ public static class Island
     static IslandView view;
     static Forms.NotifyIcon tray;
     static bool moving;
+    static Forms.ToolStripItem stop;
 
     static void Leave(int code) { if (tray != null) tray.Visible = false; Environment.Exit(code); }
+
+    // The listener reads this line and finishes the meeting notes
+    static void AskToStop() { Console.Out.WriteLine("STOP"); Console.Out.Flush(); }
 
     static void Place()
     {
@@ -256,6 +266,7 @@ public static class Island
                 double from;
                 if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out from)) from = -1;  // "off"
                 view.Record(from);
+                stop.Visible = from >= 0;
                 tray.Text = from < 0 ? "Symphony is listening for Hey Symphony" : "Symphony is recording a meeting";
                 if (from >= 0) Appear();
                 break;
@@ -299,6 +310,7 @@ public static class Island
     {
         view = new IslandView();
         view.Closed = delegate { Leave(10); };
+        view.Stopped = AskToStop;
         win = new Window();
         win.Title = "Symphony"; win.WindowStyle = WindowStyle.None; win.ResizeMode = ResizeMode.NoResize;
         win.AllowsTransparency = true; win.Background = null; win.Topmost = true;
@@ -315,6 +327,9 @@ public static class Island
         tray = new Forms.NotifyIcon();
         tray.Icon = MakeIcon(); tray.Text = "Symphony is starting"; tray.Visible = true;
         Forms.ContextMenuStrip menu = new Forms.ContextMenuStrip();
+        stop = menu.Items.Add("Stop recording");
+        stop.Click += delegate { AskToStop(); };
+        stop.Visible = false;
         menu.Items.Add("Turn Symphony off").Click += delegate { Leave(10); };
         tray.ContextMenuStrip = menu;
 

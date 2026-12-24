@@ -859,7 +859,8 @@ class Meetings:
         self.paused = False       # True while you talk to her, so that stays out of the notes
         self.notices = []         # things to show when she has a moment
         self.asked_to_delete = 0.0
-        popup.on_exit = self.close
+        popup.on_exit, popup.on_stop = self.close, self._clicked
+        self.lock = threading.Lock()
         self._mark_cut_off()
 
     # ---- what you can say ----
@@ -985,24 +986,35 @@ class Meetings:
 
     def check(self):
         """Called all the time by the main loop. Ends recordings that were probably forgotten."""
-        if not self.on:
+        m = self.on
+        if not m:
             return
         now = time.time()
         if self.popup.alive:
-            self.on["seen"] = now
-        elif now - self.on.get("seen", now) > 15:  # no red dot means no recording
+            m["seen"] = now
+        elif now - m.get("seen", now) > 15:  # no red dot means no recording
             self.stop()
             print("  (the popup is gone, so the recording was stopped)", flush=True)
             return
-        if now - self.on["began"] > LONGEST:
+        if now - m["began"] > LONGEST:
             self.stop()
             self.notices.append("I stopped recording after 4 hours. Writing up your notes now.")
-        elif now - max(self.on["last_words"], self.on["began"]) > FORGOTTEN:
+        elif now - max(m["last_words"], m["began"]) > FORGOTTEN:
             self.stop()
             self.notices.append("Nobody talked for 20 minutes, so I stopped recording. Writing up your notes now.")
 
+    def _clicked(self):
+        """The red dot was clicked."""
+        reply = self.stop()
+        if reply:
+            print("  (stopped recording from the popup)", flush=True)
+            self.notices.append(reply)
+
     def stop(self):
-        m, self.on = self.on, None
+        with self.lock:  # a click and a spoken "stop" can come at the same moment
+            m, self.on = self.on, None
+        if not m:
+            return ""
         self.popup.record(None)
         for track in m["tracks"].values():
             track.finish()
@@ -1800,7 +1812,7 @@ class Popup:
 
     def __init__(self):
         self.p, self.lock, self.ready = None, threading.Lock(), False
-        self.recording, self.on_exit = None, lambda: None
+        self.recording, self.on_exit, self.on_stop = None, lambda: None, lambda: None
         self._open("popup.ps1")
 
     def _open(self, name):
@@ -1808,10 +1820,20 @@ class Popup:
             path = (HOME / "popup.path").read_text().strip().replace("popup.ps1", name)
             self.p = subprocess.Popen(
                 [self.PS, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path],
-                stdin=subprocess.PIPE, cwd="/mnt/c")
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd="/mnt/c")
+            threading.Thread(target=self._hear, args=(self.p,), daemon=True).start()
             threading.Thread(target=self._watch, args=(self.p, name), daemon=True).start()
         except OSError as e:
             print(f"  (no popup window: {e})", flush=True)  # she still works, just without a window
+
+    def _hear(self, p):
+        """The popup can talk back: it writes STOP when the red dot is clicked."""
+        for line in p.stdout:
+            text = line.decode(errors="replace").strip()
+            if text == "STOP":
+                self.on_stop()
+            elif text:
+                print(f"  (popup: {text})", flush=True)
 
     def _watch(self, p, name):
         code = p.wait()
@@ -3305,7 +3327,7 @@ public class IslandView : FrameworkElement
     bool wordy;
     public bool Wanted;
     public string Mode = "listen";
-    public Action Closed;
+    public Action Closed, Stopped;
 
     // While a meeting is recorded, the island shrinks to a red dot and a clock instead of hiding
     double small, drawn;
@@ -3317,14 +3339,14 @@ public class IslandView : FrameworkElement
     {
         get
         {
-            if (!Recording || Wanted || small < 0.995 || Math.Abs(vw) + Math.Abs(vshow) > 0.05) return false;
+            if (!Recording || Wanted || IsMouseOver || hover > 0.01 || small < 0.995 || Math.Abs(vw) + Math.Abs(vshow) > 0.05) return false;
             return clock.Elapsed.TotalSeconds - drawn < 0.25;
         }
     }
     FormattedText Time()
     {
         int s = (int)Math.Max(0, clock.Elapsed.TotalSeconds - recorded);
-        string x = s >= 3600 ? string.Format("{0}:{1:00}:{2:00}", s / 3600, s / 60 % 60, s % 60) : string.Format("{0}:{1:00}", s / 60, s % 60);
+        string x = hover > 0.5 ? "Stop" : s >= 3600 ? string.Format("{0}:{1:00}:{2:00}", s / 3600, s / 60 % 60, s % 60) : string.Format("{0}:{1:00}", s / 60, s % 60);
         return new FormattedText(x, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Face, 15, Brushes.White,
             VisualTreeHelper.GetDpi(this).PixelsPerDip);
     }
@@ -3427,6 +3449,11 @@ public class IslandView : FrameworkElement
             dc.DrawEllipse(Paint((byte)(255 * beat), 255, 59, 48), null, new Point(at, p.Y + (small > 0.5 ? p.Height / 2 : 13)), 3.2 + 1.8 * small, 3.2 + 1.8 * small);
             if (small > 0.5)
             {
+                if (hover > 0.5)  // the dot turns into a stop button under the mouse
+                {
+                    dc.DrawRoundedRectangle(Black, null, new Rect(at - 7, p.Y + p.Height / 2 - 7, 14, 14), 0, 0);
+                    dc.DrawRoundedRectangle(Paint(255, 255, 59, 48), null, new Rect(at - 5, p.Y + p.Height / 2 - 5, 10, 10), 2, 2);
+                }
                 dc.PushOpacity(Math.Min(1, small * 2 - 1));
                 FormattedText time = Time();
                 dc.DrawText(time, new Point(p.X + 33, p.Y + p.Height / 2 - time.Height / 2));
@@ -3475,11 +3502,12 @@ public class IslandView : FrameworkElement
     }
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        Cursor = small < 0.5 && (e.GetPosition(this) - Cross(Pill())).Length < 16 ? Cursors.Hand : Cursors.Arrow;
+        Cursor = small >= 0.5 || (e.GetPosition(this) - Cross(Pill())).Length < 16 ? Cursors.Hand : Cursors.Arrow;
     }
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
-        if (small < 0.5 && (e.GetPosition(this) - Cross(Pill())).Length < 16 && Closed != null) Closed();
+        if (small >= 0.5) { if (Recording && Stopped != null) Stopped(); return; }
+        if ((e.GetPosition(this) - Cross(Pill())).Length < 16 && Closed != null) Closed();
     }
 }
 
@@ -3492,8 +3520,12 @@ public static class Island
     static IslandView view;
     static Forms.NotifyIcon tray;
     static bool moving;
+    static Forms.ToolStripItem stop;
 
     static void Leave(int code) { if (tray != null) tray.Visible = false; Environment.Exit(code); }
+
+    // The listener reads this line and finishes the meeting notes
+    static void AskToStop() { Console.Out.WriteLine("STOP"); Console.Out.Flush(); }
 
     static void Place()
     {
@@ -3533,6 +3565,7 @@ public static class Island
                 double from;
                 if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out from)) from = -1;  // "off"
                 view.Record(from);
+                stop.Visible = from >= 0;
                 tray.Text = from < 0 ? "Symphony is listening for Hey Symphony" : "Symphony is recording a meeting";
                 if (from >= 0) Appear();
                 break;
@@ -3576,6 +3609,7 @@ public static class Island
     {
         view = new IslandView();
         view.Closed = delegate { Leave(10); };
+        view.Stopped = AskToStop;
         win = new Window();
         win.Title = "Symphony"; win.WindowStyle = WindowStyle.None; win.ResizeMode = ResizeMode.NoResize;
         win.AllowsTransparency = true; win.Background = null; win.Topmost = true;
@@ -3592,6 +3626,9 @@ public static class Island
         tray = new Forms.NotifyIcon();
         tray.Icon = MakeIcon(); tray.Text = "Symphony is starting"; tray.Visible = true;
         Forms.ContextMenuStrip menu = new Forms.ContextMenuStrip();
+        stop = menu.Items.Add("Stop recording");
+        stop.Click += delegate { AskToStop(); };
+        stop.Visible = false;
         menu.Items.Add("Turn Symphony off").Click += delegate { Leave(10); };
         tray.ContextMenuStrip = menu;
 
@@ -3742,6 +3779,9 @@ $tray.Icon = [System.Drawing.Icon]::FromHandle($bmp.GetHicon())
 $tray.Text = 'Symphony is starting'
 $tray.Visible = $true
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
+$stop = $menu.Items.Add('Stop recording')
+$stop.Visible = $false
+$stop.Add_Click({ [Console]::Out.WriteLine('STOP'); [Console]::Out.Flush() })
 $off = $menu.Items.Add('Turn Symphony off')
 $tray.ContextMenuStrip = $menu
 
@@ -3769,6 +3809,7 @@ function Invoke-Line($line) {
         'HIDE'   { if ($script:rec) { $ui.Reply.Text = 'Recording this meeting'; $ui.Status.Text = 'Recording' } else { $script:want = 0.0 } }
         # While recording, the popup stays open so it is never a secret
         'REC'    { $script:rec = $text -ne 'off'
+                   $stop.Visible = $script:rec
                    if ($script:rec) { $script:want = 1.0; $tray.Text = 'Symphony is recording a meeting'; $win.Show(); $win.Topmost = $true; Set-Place }
                    else { $tray.Text = 'Symphony is listening for Hey Symphony' } }
         'CLEAR'  { $ui.Reply.Text = '' }

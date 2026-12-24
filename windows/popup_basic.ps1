@@ -113,6 +113,9 @@ $tray.Icon = [System.Drawing.Icon]::FromHandle($bmp.GetHicon())
 $tray.Text = 'Symphony is starting'
 $tray.Visible = $true
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
+$stop = $menu.Items.Add('Stop recording')
+$stop.Visible = $false
+$stop.Add_Click({ [Console]::Out.WriteLine('STOP'); [Console]::Out.Flush() })
 $off = $menu.Items.Add('Turn Symphony off')
 $tray.ContextMenuStrip = $menu
 
@@ -140,6 +143,7 @@ function Invoke-Line($line) {
         'HIDE'   { if ($script:rec) { $ui.Reply.Text = 'Recording this meeting'; $ui.Status.Text = 'Recording' } else { $script:want = 0.0 } }
         # While recording, the popup stays open so it is never a secret
         'REC'    { $script:rec = $text -ne 'off'
+                   $stop.Visible = $script:rec
                    if ($script:rec) { $script:want = 1.0; $tray.Text = 'Symphony is recording a meeting'; $win.Show(); $win.Topmost = $true; Set-Place }
                    else { $tray.Text = 'Symphony is listening for Hey Symphony' } }
         'CLEAR'  { $ui.Reply.Text = '' }

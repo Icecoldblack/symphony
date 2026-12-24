@@ -95,7 +95,8 @@ class Meetings:
         self.paused = False       # True while you talk to her, so that stays out of the notes
         self.notices = []         # things to show when she has a moment
         self.asked_to_delete = 0.0
-        popup.on_exit = self.close
+        popup.on_exit, popup.on_stop = self.close, self._clicked
+        self.lock = threading.Lock()
         self._mark_cut_off()
 
     # ---- what you can say ----
@@ -221,24 +222,35 @@ class Meetings:
 
     def check(self):
         """Called all the time by the main loop. Ends recordings that were probably forgotten."""
-        if not self.on:
+        m = self.on
+        if not m:
             return
         now = time.time()
         if self.popup.alive:
-            self.on["seen"] = now
-        elif now - self.on.get("seen", now) > 15:  # no red dot means no recording
+            m["seen"] = now
+        elif now - m.get("seen", now) > 15:  # no red dot means no recording
             self.stop()
             print("  (the popup is gone, so the recording was stopped)", flush=True)
             return
-        if now - self.on["began"] > LONGEST:
+        if now - m["began"] > LONGEST:
             self.stop()
             self.notices.append("I stopped recording after 4 hours. Writing up your notes now.")
-        elif now - max(self.on["last_words"], self.on["began"]) > FORGOTTEN:
+        elif now - max(m["last_words"], m["began"]) > FORGOTTEN:
             self.stop()
             self.notices.append("Nobody talked for 20 minutes, so I stopped recording. Writing up your notes now.")
 
+    def _clicked(self):
+        """The red dot was clicked."""
+        reply = self.stop()
+        if reply:
+            print("  (stopped recording from the popup)", flush=True)
+            self.notices.append(reply)
+
     def stop(self):
-        m, self.on = self.on, None
+        with self.lock:  # a click and a spoken "stop" can come at the same moment
+            m, self.on = self.on, None
+        if not m:
+            return ""
         self.popup.record(None)
         for track in m["tracks"].values():
             track.finish()

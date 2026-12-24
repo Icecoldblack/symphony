@@ -290,3 +290,13 @@ def test_says_so_when_it_cannot_hear_the_laptop(skills, monkeypatch, tmp_path):
         time.sleep(0.02)
     assert "only hear the room" in m.notices[0] and "only the microphone" in m.on["note"]
     m.stop()
+
+
+def test_clicking_the_red_dot(world):
+    world.handle("start recording")
+    world.paused = False
+    world.hear("room", SAID[1000])
+    world.popup.on_stop()
+    world.popup.on_stop()  # a double click must not break anything
+    assert not world.on and len([n for n in world.notices if n.startswith("Stopped.")]) == 1
+    assert SAID[1000] in notes(world)

@@ -16,7 +16,7 @@ class Popup:
 
     def __init__(self):
         self.p, self.lock, self.ready = None, threading.Lock(), False
-        self.recording, self.on_exit = None, lambda: None
+        self.recording, self.on_exit, self.on_stop = None, lambda: None, lambda: None
         self._open("popup.ps1")
 
     def _open(self, name):
@@ -24,10 +24,20 @@ class Popup:
             path = (HOME / "popup.path").read_text().strip().replace("popup.ps1", name)
             self.p = subprocess.Popen(
                 [self.PS, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path],
-                stdin=subprocess.PIPE, cwd="/mnt/c")
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd="/mnt/c")
+            threading.Thread(target=self._hear, args=(self.p,), daemon=True).start()
             threading.Thread(target=self._watch, args=(self.p, name), daemon=True).start()
         except OSError as e:
             print(f"  (no popup window: {e})", flush=True)  # she still works, just without a window
+
+    def _hear(self, p):
+        """The popup can talk back: it writes STOP when the red dot is clicked."""
+        for line in p.stdout:
+            text = line.decode(errors="replace").strip()
+            if text == "STOP":
+                self.on_stop()
+            elif text:
+                print(f"  (popup: {text})", flush=True)
 
     def _watch(self, p, name):
         code = p.wait()
