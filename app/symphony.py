@@ -112,11 +112,24 @@ def chat(mic, room_noise, ears, brain, speaker, popup, skills) -> bool:
             speaker.say(bye)
             break
         answer(said, brain, speaker, popup, skills)
+        if skills.meetings.on:
+            break  # a meeting is being recorded now, so stop listening for more
         time.sleep(0.3)  # let the speakers go quiet
         mic.flush()      # so she does not hear herself
         popup.send("STATUS", "Listening for a follow up...")
         print("  (listening for a follow up)", flush=True)
     return True
+
+
+def quiet_stop(mic, room_noise, ears, skills, voice, heard):
+    """During a meeting she stays in the background. The only thing she reacts to is being told to stop."""
+    if voice and voice.score(heard) < voice.limit - 0.08:
+        return
+    sound = record_request(mic, room_noise, 4)
+    said = ears.text(sound) if sound else ""
+    if said and skills.meetings.on and skills.meetings.is_stop(said):
+        print(f"You:    {said}", flush=True)
+        skills.meetings.notices.append(skills.meetings.stop())
 
 
 def check():
@@ -183,9 +196,10 @@ def main():
             hide_at = 0.0
             popup.send("HIDE")
         for text in skills.due():
-            skills.meetings.paused = True
+            if skills.meetings.on:
+                skills.meetings.notices.append(text)  # never make noise during a meeting
+                continue
             announce_timer(text, speaker, popup)
-            skills.meetings.paused = False
             mic.flush()
         skills.meetings.check()
         if skills.meetings.notices and not hide_at:
@@ -194,6 +208,10 @@ def main():
             popup.show(text, "Notes")  # shown without a sound, in case you are in another call
             hide_at = time.time() + 9
         if not wake.heard(chunk):
+            continue
+        if skills.meetings.on:
+            quiet_stop(mic, float(np.percentile(volumes, 25)), ears, skills, voice, b"".join(recent))
+            wake.reset()
             continue
 
         if voice:
@@ -212,11 +230,10 @@ def main():
         print("\nYes?", flush=True)
         popup.show(random.choice(phrases.GREETINGS), "Listening...")
         chime()
-        skills.meetings.paused = True  # what you tell her is not part of the meeting
         if not chat(mic, float(np.percentile(volumes, 25)), ears, brain, speaker, popup, skills):
             skills.meetings.close()
             return 0
-        skills.meetings.paused = False
+        skills.meetings.ready()
         popup.send("HIDE")
         brain.history = []
         mic.flush()

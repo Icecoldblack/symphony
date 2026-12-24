@@ -226,14 +226,14 @@ Make me laugh today
 
 @pytest.mark.parametrize("said", WAYS_TO_ASK)
 def test_many_ways_to_ask(plan, said):
-    plan.say(Skills._tidy(said, lower=False))
+    plan.say(Skills.tidy(said, lower=False))
     assert plan.sent[0]["title"].lower() in ("pick up dog", "pick up the dog")
     assert "2026-12-24" in plan.sent[0].get("start", "") or plan.sent[0].get("day") == [2026, 12, 24]
 
 
 @pytest.mark.parametrize("said", NOT_ASKING)
 def test_talking_about_other_things_adds_nothing(plan, said):
-    assert plan.say(Skills._tidy(said, lower=False)) is None and not plan.sent
+    assert plan.say(Skills.tidy(said, lower=False)) is None and not plan.sent
 
 
 def test_helps_when_it_did_not_catch_it():

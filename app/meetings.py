@@ -92,7 +92,6 @@ class Meetings:
         self.popup, self.agenda, self.open_file = popup, agenda, open_file
         self.on = None            # the meeting being recorded, or None
         self.writing = None       # the thread finishing the last one
-        self.paused = False       # True while you talk to her, so that stays out of the notes
         self.notices = []         # things to show when she has a moment
         self.asked_to_delete = 0.0
         popup.on_exit, popup.on_stop = self.close, self._clicked
@@ -128,6 +127,11 @@ class Meetings:
         """True for a short "stop" or "we're done", which only means the recording while there is one."""
         return bool(self.on) and bool(re.fullmatch(r"(?:okay |ok )?(?:stop(?: it)?|(?:we're|i'm|all) done|that's (?:it|all))", said.lower().strip(" .!")))
 
+    def is_stop(self, said):
+        """True if this ends the recording, in any of the ways she knows."""
+        said = re.sub(rf"[, ]+{HER_NAME}$", "", said.lower().replace("\u2019", "'").strip(" .?!"), flags=re.I)
+        return self.ends(said) or bool(STOP.fullmatch(said))
+
     @staticmethod
     def _title(s):
         """None if this doesn't ask to record, "" if it has no name, or the name."""
@@ -149,7 +153,7 @@ class Meetings:
     # ---- recording ----
     def start(self, title=""):
         if self.on:
-            return "I'm already recording. Say stop recording when you're done."
+            return "I'm already recording. Click the red dot to stop."
         if self.writing and self.writing.is_alive():
             return "Give me a few minutes. I'm still writing up the last one."
         if not self.popup.alive:
@@ -178,18 +182,27 @@ class Meetings:
             self.on = None
             return "I couldn't make the notes file, so I didn't start."
         STILL_ON.write_text(json.dumps({"path": str(path)}))
-        self.paused = True  # until this conversation is over
         self.popup.record(began)
         self.writing = threading.Thread(target=self._write, args=(self.on,), daemon=True)
         self.writing.start()
         threading.Thread(target=self._laptop, args=(self.on,), daemon=True).start()
         print(f"  (recording: {title})", flush=True)
-        return f"Recording {'this' if title == 'Meeting' else title}. Make sure everyone knows. Say Hey Symphony, stop recording when you're done."
+        return f"Recording {'this' if title == 'Meeting' else title}. Make sure everyone knows. Click the red dot to stop."
+
+    def ready(self):
+        """She finished saying that the recording started, so what comes now is the meeting."""
+        if self.on:
+            self.on["ready"] = True
+
+    @staticmethod
+    def _began(m):
+        return m.get("ready") or time.time() - m["began"] > 15
 
     def room(self, data):
         """Gets every piece of microphone sound. Does nothing unless a meeting is being recorded."""
-        if self.on and not self.paused:
-            self.on["tracks"]["room"].add(data, time.time())
+        m = self.on
+        if m and self._began(m):
+            m["tracks"]["room"].add(data, time.time())
 
     def _laptop(self, m):
         """Read what the laptop is playing until the meeting is over."""
@@ -205,7 +218,7 @@ class Meetings:
         got = 0
         while m["end"] is None and (data := p.stdout.read(CHUNK * 2)):
             got += len(data)
-            if not self.paused and len(data) % 2 == 0:
+            if len(data) % 2 == 0 and self._began(m):
                 m["tracks"]["laptop"].add(data, time.time())
         if m["end"] is None:
             print(f"  (laptop sound stopped, code {p.wait()})", flush=True)
@@ -330,7 +343,7 @@ class Meetings:
             sound = np.frombuffer(pcm, np.int16).astype(np.float32) / 32768
             pieces, _ = model.transcribe(sound, language="en", beam_size=1, vad_filter=True, condition_on_previous_text=False)
             for p in pieces:
-                text = re.sub(rf"\b(?:hey|a)?[ ,]*{HER_NAME}[.,!? ]*$", "", p.text.strip(), flags=re.I).strip()
+                text = self._without_me(p.text.strip())
                 if not re.search(r"\w", text) or (p.no_speech_prob > 0.6 and p.avg_logprob < -1):
                     continue
                 match = None
@@ -340,6 +353,17 @@ class Meetings:
                 m["last_words"] = max(m["last_words"], m["began"] + start + p.end)
             if m["dropped"] is False:
                 self._save(m, "Still recording." if m["end"] is None else "Writing it up.")
+
+    @staticmethod
+    def _without_me(text):
+        """Leave out "Hey Symphony, stop recording", which is meant for her and not the meeting."""
+        if STOP.fullmatch(text.strip(" .!?")) and "record" in text.lower():
+            return ""
+        m = re.search(rf"\b(?:hey|a)?[ ,]*{HER_NAME}[.,!? ]*(?P<rest>.*)$", text, re.I)
+        rest = m.group("rest").strip(" .!?") if m else ""
+        if m and (not rest or rest.lower() == "stop" or STOP.fullmatch(rest)):
+            return text[:m.start()].strip()
+        return text
 
     @staticmethod
     def transcript(said):

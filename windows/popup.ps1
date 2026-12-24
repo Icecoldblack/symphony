@@ -195,6 +195,9 @@ public class IslandView : FrameworkElement
         dc.Pop();
     }
 
+    // While she is showing text, the red dot and the orb next to it are the stop button
+    bool OnDot(Point m) { return Recording && m.X < Pill().X + 58; }
+
     static Point Cross(Rect p) { return new Point(p.Right - 22, p.Y + 24); }
 
     protected override HitTestResult HitTestCore(PointHitTestParameters q)
@@ -203,11 +206,11 @@ public class IslandView : FrameworkElement
     }
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        Cursor = small >= 0.5 || (e.GetPosition(this) - Cross(Pill())).Length < 16 ? Cursors.Hand : Cursors.Arrow;
+        Cursor = small >= 0.5 || OnDot(e.GetPosition(this)) || (e.GetPosition(this) - Cross(Pill())).Length < 16 ? Cursors.Hand : Cursors.Arrow;
     }
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
-        if (small >= 0.5) { if (Recording && Stopped != null) Stopped(); return; }
+        if (small >= 0.5 || OnDot(e.GetPosition(this))) { if (Recording && Stopped != null) Stopped(); return; }
         if ((e.GetPosition(this) - Cross(Pill())).Length < 16 && Closed != null) Closed();
     }
 }

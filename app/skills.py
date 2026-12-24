@@ -260,7 +260,7 @@ class Skills:
 
     # ---- deciding ----
     @staticmethod
-    def _tidy(said, lower=True):
+    def tidy(said, lower=True):
         """Drop polite words at the front: "Can you please open Spotify?" becomes "open spotify"."""
         s = said.strip().replace("\u2019", "'")
         s = s.lower() if lower else s
@@ -269,10 +269,10 @@ class Skills:
 
     def handle(self, said):
         """Return what to say if this is a direct command, otherwise None."""
-        s = self._tidy(said)
+        s = self.tidy(said)
         taken = lambda name: phrases.is_goodbye(name) or phrases.is_shutdown(name) or self._understands(name)
-        return self._about_her(s) or self.meetings.handle(self._tidy(said, lower=False)) or self.routines.edit(s, self._understands, taken) or self.memory.handle(s, said) \
-            or self.planner.handle(self._tidy(said, lower=False)) or self._routine(s) or self.agenda.brief(s, self.weather, phrases.OWNER) or self._several(s) or self._one(s) \
+        return self._about_her(s) or self.meetings.handle(self.tidy(said, lower=False)) or self.routines.edit(s, self._understands, taken) or self.memory.handle(s, said) \
+            or self.planner.handle(self.tidy(said, lower=False)) or self._routine(s) or self.agenda.brief(s, self.weather, phrases.OWNER) or self._several(s) or self._one(s) \
             or self.planner.missed(s)
 
     def _one(self, said):
@@ -281,7 +281,7 @@ class Skills:
         Each kind has its own small method. The first one that understands wins, so the order
         matters: "play X on YouTube" has to be checked before "play X".
         """
-        s = self._tidy(said)
+        s = self.tidy(said)
         # "Open Spotify and play Drake" is really just "play Drake on Spotify"
         s = re.sub(r"^(open|launch|start)( up)? spotify and (play .+)$", r"\3 on spotify", s)
         if re.fullmatch(r"(start|launch)( up)? spotify", s):

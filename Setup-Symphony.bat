@@ -856,7 +856,6 @@ class Meetings:
         self.popup, self.agenda, self.open_file = popup, agenda, open_file
         self.on = None            # the meeting being recorded, or None
         self.writing = None       # the thread finishing the last one
-        self.paused = False       # True while you talk to her, so that stays out of the notes
         self.notices = []         # things to show when she has a moment
         self.asked_to_delete = 0.0
         popup.on_exit, popup.on_stop = self.close, self._clicked
@@ -892,6 +891,11 @@ class Meetings:
         """True for a short "stop" or "we're done", which only means the recording while there is one."""
         return bool(self.on) and bool(re.fullmatch(r"(?:okay |ok )?(?:stop(?: it)?|(?:we're|i'm|all) done|that's (?:it|all))", said.lower().strip(" .!")))
 
+    def is_stop(self, said):
+        """True if this ends the recording, in any of the ways she knows."""
+        said = re.sub(rf"[, ]+{HER_NAME}$", "", said.lower().replace("\u2019", "'").strip(" .?!"), flags=re.I)
+        return self.ends(said) or bool(STOP.fullmatch(said))
+
     @staticmethod
     def _title(s):
         """None if this doesn't ask to record, "" if it has no name, or the name."""
@@ -913,7 +917,7 @@ class Meetings:
     # ---- recording ----
     def start(self, title=""):
         if self.on:
-            return "I'm already recording. Say stop recording when you're done."
+            return "I'm already recording. Click the red dot to stop."
         if self.writing and self.writing.is_alive():
             return "Give me a few minutes. I'm still writing up the last one."
         if not self.popup.alive:
@@ -942,18 +946,27 @@ class Meetings:
             self.on = None
             return "I couldn't make the notes file, so I didn't start."
         STILL_ON.write_text(json.dumps({"path": str(path)}))
-        self.paused = True  # until this conversation is over
         self.popup.record(began)
         self.writing = threading.Thread(target=self._write, args=(self.on,), daemon=True)
         self.writing.start()
         threading.Thread(target=self._laptop, args=(self.on,), daemon=True).start()
         print(f"  (recording: {title})", flush=True)
-        return f"Recording {'this' if title == 'Meeting' else title}. Make sure everyone knows. Say Hey Symphony, stop recording when you're done."
+        return f"Recording {'this' if title == 'Meeting' else title}. Make sure everyone knows. Click the red dot to stop."
+
+    def ready(self):
+        """She finished saying that the recording started, so what comes now is the meeting."""
+        if self.on:
+            self.on["ready"] = True
+
+    @staticmethod
+    def _began(m):
+        return m.get("ready") or time.time() - m["began"] > 15
 
     def room(self, data):
         """Gets every piece of microphone sound. Does nothing unless a meeting is being recorded."""
-        if self.on and not self.paused:
-            self.on["tracks"]["room"].add(data, time.time())
+        m = self.on
+        if m and self._began(m):
+            m["tracks"]["room"].add(data, time.time())
 
     def _laptop(self, m):
         """Read what the laptop is playing until the meeting is over."""
@@ -969,7 +982,7 @@ class Meetings:
         got = 0
         while m["end"] is None and (data := p.stdout.read(CHUNK * 2)):
             got += len(data)
-            if not self.paused and len(data) % 2 == 0:
+            if len(data) % 2 == 0 and self._began(m):
                 m["tracks"]["laptop"].add(data, time.time())
         if m["end"] is None:
             print(f"  (laptop sound stopped, code {p.wait()})", flush=True)
@@ -1094,7 +1107,7 @@ class Meetings:
             sound = np.frombuffer(pcm, np.int16).astype(np.float32) / 32768
             pieces, _ = model.transcribe(sound, language="en", beam_size=1, vad_filter=True, condition_on_previous_text=False)
             for p in pieces:
-                text = re.sub(rf"\b(?:hey|a)?[ ,]*{HER_NAME}[.,!? ]*$", "", p.text.strip(), flags=re.I).strip()
+                text = self._without_me(p.text.strip())
                 if not re.search(r"\w", text) or (p.no_speech_prob > 0.6 and p.avg_logprob < -1):
                     continue
                 match = None
@@ -1104,6 +1117,17 @@ class Meetings:
                 m["last_words"] = max(m["last_words"], m["began"] + start + p.end)
             if m["dropped"] is False:
                 self._save(m, "Still recording." if m["end"] is None else "Writing it up.")
+
+    @staticmethod
+    def _without_me(text):
+        """Leave out "Hey Symphony, stop recording", which is meant for her and not the meeting."""
+        if STOP.fullmatch(text.strip(" .!?")) and "record" in text.lower():
+            return ""
+        m = re.search(rf"\b(?:hey|a)?[ ,]*{HER_NAME}[.,!? ]*(?P<rest>.*)$", text, re.I)
+        rest = m.group("rest").strip(" .!?") if m else ""
+        if m and (not rest or rest.lower() == "stop" or STOP.fullmatch(rest)):
+            return text[:m.start()].strip()
+        return text
 
     @staticmethod
     def transcript(said):
@@ -1831,6 +1855,7 @@ class Popup:
         for line in p.stdout:
             text = line.decode(errors="replace").strip()
             if text == "STOP":
+                print("  (the red dot was clicked)", flush=True)
                 self.on_stop()
             elif text:
                 print(f"  (popup: {text})", flush=True)
@@ -2252,7 +2277,7 @@ class Skills:
 
     # ---- deciding ----
     @staticmethod
-    def _tidy(said, lower=True):
+    def tidy(said, lower=True):
         """Drop polite words at the front: "Can you please open Spotify?" becomes "open spotify"."""
         s = said.strip().replace("\u2019", "'")
         s = s.lower() if lower else s
@@ -2261,10 +2286,10 @@ class Skills:
 
     def handle(self, said):
         """Return what to say if this is a direct command, otherwise None."""
-        s = self._tidy(said)
+        s = self.tidy(said)
         taken = lambda name: phrases.is_goodbye(name) or phrases.is_shutdown(name) or self._understands(name)
-        return self._about_her(s) or self.meetings.handle(self._tidy(said, lower=False)) or self.routines.edit(s, self._understands, taken) or self.memory.handle(s, said) \
-            or self.planner.handle(self._tidy(said, lower=False)) or self._routine(s) or self.agenda.brief(s, self.weather, phrases.OWNER) or self._several(s) or self._one(s) \
+        return self._about_her(s) or self.meetings.handle(self.tidy(said, lower=False)) or self.routines.edit(s, self._understands, taken) or self.memory.handle(s, said) \
+            or self.planner.handle(self.tidy(said, lower=False)) or self._routine(s) or self.agenda.brief(s, self.weather, phrases.OWNER) or self._several(s) or self._one(s) \
             or self.planner.missed(s)
 
     def _one(self, said):
@@ -2273,7 +2298,7 @@ class Skills:
         Each kind has its own small method. The first one that understands wins, so the order
         matters: "play X on YouTube" has to be checked before "play X".
         """
-        s = self._tidy(said)
+        s = self.tidy(said)
         # "Open Spotify and play Drake" is really just "play Drake on Spotify"
         s = re.sub(r"^(open|launch|start)( up)? spotify and (play .+)$", r"\3 on spotify", s)
         if re.fullmatch(r"(start|launch)( up)? spotify", s):
@@ -2887,11 +2912,24 @@ def chat(mic, room_noise, ears, brain, speaker, popup, skills) -> bool:
             speaker.say(bye)
             break
         answer(said, brain, speaker, popup, skills)
+        if skills.meetings.on:
+            break  # a meeting is being recorded now, so stop listening for more
         time.sleep(0.3)  # let the speakers go quiet
         mic.flush()      # so she does not hear herself
         popup.send("STATUS", "Listening for a follow up...")
         print("  (listening for a follow up)", flush=True)
     return True
+
+
+def quiet_stop(mic, room_noise, ears, skills, voice, heard):
+    """During a meeting she stays in the background. The only thing she reacts to is being told to stop."""
+    if voice and voice.score(heard) < voice.limit - 0.08:
+        return
+    sound = record_request(mic, room_noise, 4)
+    said = ears.text(sound) if sound else ""
+    if said and skills.meetings.on and skills.meetings.is_stop(said):
+        print(f"You:    {said}", flush=True)
+        skills.meetings.notices.append(skills.meetings.stop())
 
 
 def check():
@@ -2958,9 +2996,10 @@ def main():
             hide_at = 0.0
             popup.send("HIDE")
         for text in skills.due():
-            skills.meetings.paused = True
+            if skills.meetings.on:
+                skills.meetings.notices.append(text)  # never make noise during a meeting
+                continue
             announce_timer(text, speaker, popup)
-            skills.meetings.paused = False
             mic.flush()
         skills.meetings.check()
         if skills.meetings.notices and not hide_at:
@@ -2969,6 +3008,10 @@ def main():
             popup.show(text, "Notes")  # shown without a sound, in case you are in another call
             hide_at = time.time() + 9
         if not wake.heard(chunk):
+            continue
+        if skills.meetings.on:
+            quiet_stop(mic, float(np.percentile(volumes, 25)), ears, skills, voice, b"".join(recent))
+            wake.reset()
             continue
 
         if voice:
@@ -2987,11 +3030,10 @@ def main():
         print("\nYes?", flush=True)
         popup.show(random.choice(phrases.GREETINGS), "Listening...")
         chime()
-        skills.meetings.paused = True  # what you tell her is not part of the meeting
         if not chat(mic, float(np.percentile(volumes, 25)), ears, brain, speaker, popup, skills):
             skills.meetings.close()
             return 0
-        skills.meetings.paused = False
+        skills.meetings.ready()
         popup.send("HIDE")
         brain.history = []
         mic.flush()
@@ -3494,6 +3536,9 @@ public class IslandView : FrameworkElement
         dc.Pop();
     }
 
+    // While she is showing text, the red dot and the orb next to it are the stop button
+    bool OnDot(Point m) { return Recording && m.X < Pill().X + 58; }
+
     static Point Cross(Rect p) { return new Point(p.Right - 22, p.Y + 24); }
 
     protected override HitTestResult HitTestCore(PointHitTestParameters q)
@@ -3502,11 +3547,11 @@ public class IslandView : FrameworkElement
     }
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        Cursor = small >= 0.5 || (e.GetPosition(this) - Cross(Pill())).Length < 16 ? Cursors.Hand : Cursors.Arrow;
+        Cursor = small >= 0.5 || OnDot(e.GetPosition(this)) || (e.GetPosition(this) - Cross(Pill())).Length < 16 ? Cursors.Hand : Cursors.Arrow;
     }
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
-        if (small >= 0.5) { if (Recording && Stopped != null) Stopped(); return; }
+        if (small >= 0.5 || OnDot(e.GetPosition(this))) { if (Recording && Stopped != null) Stopped(); return; }
         if ((e.GetPosition(this) - Cross(Pill())).Length < 16 && Closed != null) Closed();
     }
 }

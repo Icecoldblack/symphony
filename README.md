@@ -269,6 +269,7 @@ Say "record this meeting", or give it a name: "start recording, call it ColorSta
 what is on your calendar. She hears your microphone and what the laptop is playing, so people on a call are included.
 
 * The island shrinks to a red dot and a timer the whole time. If she can't show the dot, she won't record.
+* She stays quiet in the background and answers nothing else until it is over. Timers show up without a sound.
 * Click the red dot, or say "Hey Symphony, stop recording", to end it. She also stops after 20 minutes without talking, or after 4 hours.
 * The notes go in **Documents, Symphony Notes**: a summary and to dos on top, then the transcript with times.
 * Then say "open my meeting notes" or "what was my last meeting about".

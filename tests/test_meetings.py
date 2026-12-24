@@ -60,7 +60,7 @@ def world(skills, monkeypatch, tmp_path):
                 chunk = np.resize(np.array([loud, -loud], np.int16), 1280).tobytes()
                 if name == "room":
                     m.room(chunk)
-                elif m.on and not m.paused:
+                elif m.on and m._began(m.on):
                     m.on["tracks"]["laptop"].add(chunk, m.now)
     m.hear = hear
     return m
@@ -74,7 +74,7 @@ def notes(m):
 def test_a_whole_call(world):
     assert world.handle("Record the ColorStack meeting").startswith("Recording ColorStack meeting. Make sure everyone knows.")
     assert world.popup.recording
-    world.paused = False
+    world.ready()
     world.hear("room", SAID[1000])
     world.hear("room", "", 9)
     world.hear("laptop", SAID[2000])
@@ -91,7 +91,7 @@ def test_a_whole_call(world):
 
 def test_no_sound_is_ever_saved(world, tmp_path):
     world.handle("start recording")
-    world.paused = False
+    world.ready()
     world.hear("room", SAID[1000], 50)
     world.handle("stop recording")
     notes(world)
@@ -100,30 +100,36 @@ def test_no_sound_is_ever_saved(world, tmp_path):
 
 def test_echo_from_the_speakers_is_not_written_twice(world):
     world.handle("start recording")
-    world.paused = False
+    world.ready()
     world.hear("both", SAID[2000])
     world.handle("stop recording")
     assert notes(world).count(SAID[2000]) == 1
 
 
-def test_talking_to_her_stays_out(world):
+def test_her_own_words_and_the_stop_command_stay_out(world):
     world.handle("start recording")
-    world.paused = False
+    world.hear("laptop", SAID[4000])  # she is still saying that it started
+    world.ready()
     world.hear("room", SAID[1000])
+    world.hear("room", "", 2)
     world.hear("room", SAID[5000], 1)
-    world.paused = True
-    world.hear("room", SAID[4000], 20)
-    world.paused = False
-    world.hear("room", SAID[3000])
     world.handle("stop recording")
-    text = notes(world)
-    assert SAID[4000] not in text and "Symphony." not in text.split("## Transcript")[1]
-    assert f"(0:24): {SAID[3000]}" in text or f"(0:23): {SAID[3000]}" in text
+    text = notes(world).split("## Transcript")[1]
+    assert SAID[1000] in text and SAID[4000] not in text and "Symphony" not in text
+
+
+@pytest.mark.parametrize("text, left", [
+    ("Okay, bye everyone. Hey Symphony, stop recording.", "Okay, bye everyone."), ("Hey Symphony.", ""), ("Stop recording.", ""),
+    ("We should stop recording costs in that sheet.", "We should stop recording costs in that sheet."),
+    ("I love a good symphony on Sundays.", "I love a good symphony on Sundays."), ("Hey Symphony, stop.", ""),
+])
+def test_commands_for_her_are_cut_from_the_notes(text, left):
+    assert Meetings._without_me(text) == left
 
 
 def test_notes_are_written_during_the_meeting(world):
     world.handle("start recording")
-    world.paused = False
+    world.ready()
     world.hear("room", SAID[1000], 90)
     end = time.time() + 5
     path = next(world.folder().glob("*.md"))
@@ -186,7 +192,7 @@ def test_takes_the_name_from_the_calendar(world):
 def test_open_and_recap(world):
     assert "don't have any" in world.handle("open my meeting notes")
     world.handle("start recording, call it study group")
-    world.paused = False
+    world.ready()
     world.hear("room", SAID[1000])
     world.handle("stop recording")
     notes(world)
@@ -268,7 +274,8 @@ def test_hears_the_laptop_and_hangs_up(skills, monkeypatch, tmp_path):
     monkeypatch.setattr(Meetings, "_write", lambda self, m: None)
     m = skills.meetings
     m.start()
-    on, m.paused = m.on, False
+    on = m.on
+    m.ready()
     end = time.time() + 5
     while time.time() < end and on["tracks"]["laptop"].loudest < 1000:
         time.sleep(0.02)
@@ -294,9 +301,42 @@ def test_says_so_when_it_cannot_hear_the_laptop(skills, monkeypatch, tmp_path):
 
 def test_clicking_the_red_dot(world):
     world.handle("start recording")
-    world.paused = False
+    world.ready()
     world.hear("room", SAID[1000])
     world.popup.on_stop()
     world.popup.on_stop()  # a double click must not break anything
     assert not world.on and len([n for n in world.notices if n.startswith("Stopped.")]) == 1
     assert SAID[1000] in notes(world)
+
+
+class Ears:
+    def __init__(self, said):
+        self.said = said
+
+    def text(self, sound):
+        return self.said
+
+
+@pytest.mark.parametrize("said, stops", [("What's the weather?", False), ("Tell me a joke.", False), ("Bye.", False), ("Shut down.", False), ("", False),
+                                         ("Stop recording.", True), ("Stop.", True), ("We're done.", True), ("The meeting is over.", True), ("Stop recording, Symphony.", True)])
+def test_she_stays_in_the_background_during_a_meeting(world, monkeypatch, said, stops):
+    import symphony
+    monkeypatch.setattr(symphony, "record_request", lambda *a: b"sound")
+    world.handle("start recording")
+    world.popup.sent.clear()
+    skills = types.SimpleNamespace(meetings=world)
+    symphony.quiet_stop(None, 0, Ears(said), skills, None, b"")
+    assert not world.popup.sent and bool(world.on) is not stops
+    if stops:
+        assert world.notices[0].startswith("Stopped.")
+        world.writing.join(5)
+
+
+def test_the_chat_ends_when_a_recording_starts(world, skills, monkeypatch):
+    import symphony
+    heard = iter([b"a", b"b"])
+    monkeypatch.setattr(symphony, "record_request", lambda *a: next(heard))
+    spoken = types.SimpleNamespace(said=[], say=lambda text: spoken.said.append(text))
+    assert symphony.chat(None, 0, Ears("Record this meeting."), None, spoken, skills.popup, skills)
+    assert next(heard) == b"b"  # she never listened for a second request
+    assert spoken.said == ["Recording this. Make sure everyone knows. Click the red dot to stop."]

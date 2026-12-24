@@ -35,6 +35,7 @@ class Popup:
         for line in p.stdout:
             text = line.decode(errors="replace").strip()
             if text == "STOP":
+                print("  (the red dot was clicked)", flush=True)
                 self.on_stop()
             elif text:
                 print(f"  (popup: {text})", flush=True)
