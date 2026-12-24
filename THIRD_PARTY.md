@@ -18,6 +18,8 @@ installer downloads each piece from its own home, and each one keeps its own lic
 | [LibriTTS-R](https://www.openslr.org/141/) voices for Piper | Practice voices for training the wake word | See its page |
 | [Open-Meteo](https://open-meteo.com) | Weather | CC BY 4.0 for the data |
 | [ddgs](https://github.com/deedy5/ddgs) | Finding YouTube videos | MIT |
+| [icalendar](https://github.com/collective/icalendar) | Reading the calendar file | BSD 2 Clause |
+| [recurring-ical-events](https://github.com/niccokunzmann/python-recurring-ical-events) | Working out repeating events | LGPL 3.0 or later |
 | [21st.dev](https://21st.dev) | Design ideas for the popup. No code was copied. | |
 
 Symphony's own code is under the MIT license. Piper is under the GPL, so anyone who ships a package

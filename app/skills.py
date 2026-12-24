@@ -18,6 +18,7 @@ from urllib.parse import quote, quote_plus
 import httpx
 
 import phrases
+from agenda import Agenda
 from memory import Memory
 from routines import Routines, split_steps
 from settings import CITY, WINDOWS
@@ -82,7 +83,7 @@ class Skills:
         except ImportError:
             self.spotify = None
         self.popup, self.apps, self.timers = popup, {}, []
-        self.memory, self.routines = Memory(), Routines()
+        self.memory, self.routines, self.agenda = Memory(), Routines(), Agenda()
         self.tell = None  # set by the main loop, so a routine can say something before it is finished
         threading.Thread(target=self._load_apps, daemon=True).start()
 
@@ -275,7 +276,7 @@ class Skills:
         if re.fullmatch(r"(start|launch)( up)? spotify", s):
             s = "open spotify"
 
-        for command in (self._open_spotify, self._timer, self._clock, self._sound,
+        for command in (self._open_spotify, self._timer, self._clock, self.agenda.handle, self._sound,
                         self._lock, self._youtube, self._play_song, self._google, self._open_things):
             reply = command(s)
             if reply:
@@ -290,6 +291,7 @@ class Skills:
         trial._find_video = lambda query: None
         trial.weather = lambda said: "ok"
         trial.timers, trial.spotify = list(self.timers), None
+        trial.agenda = type("Quick", (), {"handle": lambda _, s: "ok" if self.agenda.understand(s) else None})()
         reply = trial._one(step)
         return bool(reply) and not reply.startswith("I couldn't find an app")
 

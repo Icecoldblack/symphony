@@ -80,14 +80,17 @@ echo "[5/5] Extras"
 [ -s "$S/me.json" ] || "$PY" -u "$S/me.py"
 [ -s "$S/voiceprint.json" ] && echo "  Your voice: taught" || echo "  Your voice: not taught yet, so she answers to anyone"
 [ -s "$S/spotify.json" ] && echo "  Spotify: connected" || echo "  Spotify: not connected"
+[ -s "$S/calendar.json" ] && echo "  Google Calendar: connected" || echo "  Google Calendar: not connected"
 echo
 echo "  1 = teach her my voice"
 echo "  2 = connect Spotify"
 echo "  3 = both"
 echo "  4 = test my microphone and speakers"
 echo "  5 = change my name or city"
+echo "  6 = connect Google Calendar"
 echo "Type a number and press Enter, or just press Enter to skip:"
 read -r PICK || PICK=""
+case "$PICK" in *6*) "$PY" -u "$S/agenda.py" || echo "Your calendar is not connected yet. Run this again to retry." ;; esac
 case "$PICK" in *5*) "$PY" -u "$S/me.py" ;; esac
 case "$PICK" in *4*) "$PY" -u "$S/symphony.py" --check || true ;; esac
 case "$PICK" in *2*|*3*) "$PY" -u "$S/spotify.py" || echo "Spotify is not connected yet. Run this again to retry." ;; esac

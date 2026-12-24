@@ -22,6 +22,7 @@ not work on a Mac. New to WSL? The [setup guide](#setup) starts from zero.
 | "Pause the music", "Set the volume to 40" | Controls sound and media |
 | "Set a 10 minute timer" | Chimes and tells you when it is done |
 | "Do I need a jacket?" | Checks the forecast |
+| "What do I have tomorrow?", "Am I free Friday at 3?" | Checks your Google Calendar |
 | "Open Discord, set the volume to 40 and play Drake" | Does all three |
 | "Work mode" | Runs a routine, and you can make your own by voice |
 | "Remember my exam is on the 14th" | Keeps it, so you can ask about it weeks later |
@@ -147,6 +148,7 @@ If it says 1, run `wsl --set-version Ubuntu 2`.
    | 3 | Do both |
    | 4 | Test your microphone and speakers |
    | 5 | Change your name or city |
+   | 6 | Connect Google Calendar (see step 4) |
 
 She starts when setup is done. Give her about a minute, then say "Hey Symphony".
 
@@ -158,7 +160,18 @@ She starts when setup is done. Give her about a minute, then say "Hey Symphony".
 3. Copy the **Client ID**. You do not need the Client Secret, so keep that to yourself.
 4. Run `Setup-Symphony.bat` again, type 2 and paste the Client ID.
 
-### Step 4: Start her with Windows (optional)
+### Step 4: Connect Google Calendar (optional)
+
+She uses your calendar's private link, which only lets her read it. There is no password to give her.
+
+1. Run `Setup-Symphony.bat` and type 6. Your browser opens Google Calendar's settings.
+2. On the left, under **Settings for my calendars**, click your calendar.
+3. Scroll to **Secret address in iCal format**, copy it, and paste it into the setup window.
+
+Anyone who has that link can read your calendar, so treat it like a password. If it ever leaks, press **Reset** next to it
+in the same place. Some schools and jobs turn this link off. New events can take a few minutes to show up.
+
+### Step 5: Start her with Windows (optional)
 
 Press Win + R, type `shell:startup` and press Enter. Copy `Hey-Symphony.bat` from your desktop into that folder.
 
@@ -182,10 +195,10 @@ wsl --cd ~ tail -n 20 .symphony/log.txt
 
 ### Update or remove
 
-Running a newer setup file updates her and keeps your name, voice, Spotify sign in, memory and routines.
+Running a newer setup file updates her and keeps your name, voice, Spotify, calendar, memory and routines.
 
 To remove her, delete `Hey-Symphony.bat` from your desktop and Startup folder, then run
-`wsl --cd ~ rm -r .symphony` in PowerShell. That also deletes your voiceprint, memory and Spotify sign in.
+`wsl --cd ~ rm -r .symphony` in PowerShell. That also deletes your voiceprint, memory, Spotify sign in and calendar link.
 OpenJarvis and Ollama stay installed.
 
 ### Has this been tested?
@@ -215,14 +228,16 @@ For memory, say "remember that my locker is 212", "what do you remember", "forge
 * Recordings are never saved. What you say is turned into text on the laptop and written to `log.txt` there.
   The log is replaced each time she starts.
 * Your name, city, voiceprint, routines, Spotify sign in and what you ask her to remember stay in `~/.symphony` and are ignored by git.
-* These things do go online: web searches, song and video searches, and the place you ask the weather for.
+* Your calendar link stays in `~/.symphony` too. Event names are never sent to a web search or given to the language
+  model, since anyone can write anything in an invite.
+* These things do go online: reading your calendar from Google, web searches, song and video searches, and the place you ask the weather for.
 
 ## Limits
 
 * The language model is small and runs without a graphics card, so answers to open questions can take 10 seconds
   or more. It can be wrong, and it is weak at hard math and long tasks.
 * She checks your voice only on "Hey Symphony", not on what comes after it.
-* She cannot see your files, email or calendar.
+* She can read your calendar but not change it, and she cannot see your files or email.
 
 ## Project layout
 
@@ -234,7 +249,7 @@ training/    how the wake word model is made
 tests/       run with: python -m pytest tests
 ```
 
-The tests need `numpy`, `httpx`, `pyopen-wakeword` and `pytest`, and run on Linux or WSL. They use a pretend Spotify and a pretend Windows.
+The tests need `numpy`, `httpx`, `pyopen-wakeword`, `icalendar`, `recurring-ical-events` and `pytest`, and run on Linux or WSL. They use a pretend Spotify and a pretend Windows.
 
 ## Contributing
 

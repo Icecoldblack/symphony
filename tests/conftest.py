@@ -25,6 +25,7 @@ def skills(monkeypatch, tmp_path):
     monkeypatch.setattr(Skills, "_load_apps", lambda self: None)
     monkeypatch.setattr("memory.HOME", tmp_path)
     monkeypatch.setattr("routines.HOME", tmp_path)
+    monkeypatch.setattr("agenda.SAVED", tmp_path / "calendar.json")
     s = Skills(FakePopup())
     s.apps = {clean(name): name + "!ID" for name in APPS}
     s.ran = []

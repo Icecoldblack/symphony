@@ -14,7 +14,7 @@ I review every pull request myself before anything is merged, so give me a few d
 * the last lines of her log, from `wsl --cd ~ tail -n 20 .symphony/log.txt`
 
 The log has the things you said to her in it, so read it and take out anything private first. Never post
-`spotify.json` or `voiceprint.json`.
+`spotify.json`, `voiceprint.json` or `calendar.json`.
 
 ## Make a change
 
@@ -25,7 +25,7 @@ For anything big, open an issue first so we can agree on it before you spend tim
 3. Install what the tests need and run them:
 
    ```bash
-   pip install numpy httpx pyopen-wakeword pytest
+   pip install numpy httpx pyopen-wakeword icalendar recurring-ical-events pytest
    python -m pytest tests
    ```
 
@@ -55,6 +55,7 @@ to that file with `git checkout Setup-Symphony.bat` before you commit.
 | What she can do | `app/skills.py` |
 | Her personality and fixed lines | `app/phrases.py` |
 | Routines and memory | `app/routines.py`, `app/memory.py` |
+| Google Calendar | `app/agenda.py` |
 | Hearing and voice | `app/wakeword.py`, `app/voiceid.py`, `app/speech.py` |
 | The popup | `windows/popup.ps1` |
 | The setup | `installer/` |
@@ -63,7 +64,7 @@ to that file with `git checkout Setup-Symphony.bat` before you commit.
 
 * Reminders she brings up by herself
 * Letting you interrupt her while she talks
-* Google Calendar, like "what do I have today"
+* A heads up before something on your calendar starts
 * Understanding commands that are worded in unusual ways, without slowing her down
 * Celsius for the weather
 * Wake word tests with real voices, since mine were computer voices
