@@ -30,12 +30,34 @@ public class IslandView : FrameworkElement
     public string Mode = "listen";
     public Action Closed;
 
+    // While a meeting is recorded, the island shrinks to a red dot and a clock instead of hiding
+    double small, drawn;
+    double recorded;  // clock time when the recording began
+    public bool Recording;
+    public void Record(double seconds) { Recording = seconds >= 0; recorded = clock.Elapsed.TotalSeconds - seconds; }
+    // The red dot can stay up for hours, so draw it only four times a second once it is still
+    public bool Resting
+    {
+        get
+        {
+            if (!Recording || Wanted || small < 0.995 || Math.Abs(vw) + Math.Abs(vshow) > 0.05) return false;
+            return clock.Elapsed.TotalSeconds - drawn < 0.25;
+        }
+    }
+    FormattedText Time()
+    {
+        int s = (int)Math.Max(0, clock.Elapsed.TotalSeconds - recorded);
+        string x = s >= 3600 ? string.Format("{0}:{1:00}:{2:00}", s / 3600, s / 60 % 60, s % 60) : string.Format("{0}:{1:00}", s / 60, s % 60);
+        return new FormattedText(x, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Face, 15, Brushes.White,
+            VisualTreeHelper.GetDpi(this).PixelsPerDip);
+    }
+
     public void Say(string s) { text = (text + " " + s).Trim(); wordy = true; Remake(); }
     public void Clear() { text = ""; said = ""; wordy = false; scroll = 0; Remake(); }
     public void You(string s) { text = ""; said = s; wordy = false; scroll = 0; fade = 0; Remake(); }
     public void Level(double v) { target = Math.Max(0, Math.Min(1, v)); }
     public void Open() { show = Math.Max(show, 0); Wanted = true; }
-    public bool Gone { get { return !Wanted && show < 0.01; } }
+    public bool Gone { get { return !Wanted && !Recording && show < 0.01; } }
 
     void Remake()
     {
@@ -60,6 +82,9 @@ public class IslandView : FrameworkElement
         double now = clock.Elapsed.TotalSeconds, dt = Math.Min(0.05, now - last);
         last = now;
         if (dt <= 0) return;
+        drawn = now;
+        bool tiny = Recording && !Wanted;
+        small += ((tiny ? 1 : 0) - small) * Math.Min(1, dt * 11);
         if (shown == null) Remake();
         t += dt;
         bool thinking = Mode == "think";
@@ -70,9 +95,10 @@ public class IslandView : FrameworkElement
         fade += (1 - fade) * Math.Min(1, dt * 9);
         spin += dt * (0.7 + 2.6 * think + 1.2 * level);
         double lines = Math.Min(MaxLines * Line, shown.Height);
-        Spring(ref w, ref vw, shown.WidthIncludingTrailingWhitespace + 64 + 26 + 24 * hover, dt, 260, 27);
-        Spring(ref h, ref vh, Math.Max(48, lines + 24), dt, 260, 27);
-        Spring(ref show, ref vshow, Wanted ? 1 : 0, dt, Wanted ? 230 : 300, Wanted ? 24 : 34);
+        Spring(ref w, ref vw, tiny ? (clock.Elapsed.TotalSeconds - recorded >= 3600 ? 112 : 88) : shown.WidthIncludingTrailingWhitespace + 64 + 26 + 24 * hover, dt, 260, 27);
+        Spring(ref h, ref vh, tiny ? 32 : Math.Max(48, lines + 24), dt, 260, 27);
+        bool up = Wanted || Recording;
+        Spring(ref show, ref vshow, up ? 1 : 0, dt, up ? 230 : 300, up ? 24 : 34);
         scroll += (Math.Max(0, shown.Height - lines) - scroll) * Math.Min(1, dt * 6);
         InvalidateVisual();
     }
@@ -80,7 +106,7 @@ public class IslandView : FrameworkElement
     Rect Pill()
     {
         double s = 0.86 + 0.14 * show;
-        double pw = Math.Max(48, w) * s, ph = Math.Max(40, h) * s;
+        double pw = Math.Max(48, w) * s, ph = Math.Max(30, h) * s;
         return new Rect((ActualWidth - pw) / 2, Top - (1 - show) * (ph + Top + 20), pw, ph);
     }
 
@@ -118,6 +144,20 @@ public class IslandView : FrameworkElement
         inside.Freeze();
         dc.PushClip(inside);
 
+        if (Recording)
+        {
+            double beat = 0.72 + 0.28 * Math.Sin(t * 3), at = p.X + 14 + 6 * small;
+            dc.DrawEllipse(Paint((byte)(255 * beat), 255, 59, 48), null, new Point(at, p.Y + (small > 0.5 ? p.Height / 2 : 13)), 3.2 + 1.8 * small, 3.2 + 1.8 * small);
+            if (small > 0.5)
+            {
+                dc.PushOpacity(Math.Min(1, small * 2 - 1));
+                FormattedText time = Time();
+                dc.DrawText(time, new Point(p.X + 33, p.Y + p.Height / 2 - time.Height / 2));
+                dc.Pop();
+            }
+        }
+        dc.PushOpacity(Math.Max(0, 1 - small * 2));
+
         double cx = p.X + 34, cy = p.Y + p.Height / 2, size = 13.5;
         for (int i = 0; i < Dots; i++)
         {
@@ -138,7 +178,7 @@ public class IslandView : FrameworkElement
         dc.Pop();
         dc.Pop();
 
-        if (hover > 0.03)
+        if (hover > 0.03 && small < 0.5)
         {
             Pen x = new Pen(Paint((byte)(200 * Math.Min(1, hover)), 255, 255, 255), 1.6);
             x.StartLineCap = PenLineCap.Round; x.EndLineCap = PenLineCap.Round;
@@ -146,6 +186,7 @@ public class IslandView : FrameworkElement
             dc.DrawLine(x, new Point(c.X - 4, c.Y - 4), new Point(c.X + 4, c.Y + 4));
             dc.DrawLine(x, new Point(c.X + 4, c.Y - 4), new Point(c.X - 4, c.Y + 4));
         }
+        dc.Pop();
         dc.Pop();
     }
 
@@ -157,11 +198,11 @@ public class IslandView : FrameworkElement
     }
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        Cursor = (e.GetPosition(this) - Cross(Pill())).Length < 16 ? Cursors.Hand : Cursors.Arrow;
+        Cursor = small < 0.5 && (e.GetPosition(this) - Cross(Pill())).Length < 16 ? Cursors.Hand : Cursors.Arrow;
     }
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
-        if ((e.GetPosition(this) - Cross(Pill())).Length < 16 && Closed != null) Closed();
+        if (small < 0.5 && (e.GetPosition(this) - Cross(Pill())).Length < 16 && Closed != null) Closed();
     }
 }
 
@@ -184,8 +225,16 @@ public static class Island
         win.Top = a.Top;
     }
 
+    static void Appear()
+    {
+        Place();
+        win.Show(); win.Topmost = false; win.Topmost = true;
+        if (!moving) { moving = true; CompositionTarget.Rendering += Tick; }
+    }
+
     static void Tick(object s, EventArgs e)
     {
+        if (view.Resting) return;
         view.Step();
         if (view.Gone) { CompositionTarget.Rendering -= Tick; moving = false; win.Hide(); }
     }
@@ -201,9 +250,14 @@ public static class Island
                 tray.ShowBalloonTip(4000, "Symphony is ready", "Just say \"Hey Symphony\".", Forms.ToolTipIcon.None);
                 break;
             case "SHOW":
-                view.Clear(); view.Mode = "listen"; view.Open(); Place();
-                win.Show(); win.Topmost = false; win.Topmost = true;
-                if (!moving) { moving = true; CompositionTarget.Rendering += Tick; }
+                view.Clear(); view.Mode = "listen"; view.Open(); Appear();
+                break;
+            case "REC":
+                double from;
+                if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out from)) from = -1;  // "off"
+                view.Record(from);
+                tray.Text = from < 0 ? "Symphony is listening for Hey Symphony" : "Symphony is recording a meeting";
+                if (from >= 0) Appear();
                 break;
             case "HIDE": view.Wanted = false; break;
             case "CLEAR": view.Clear(); break;

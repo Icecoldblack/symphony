@@ -19,6 +19,7 @@ import httpx
 
 import phrases
 from agenda import Agenda
+from meetings import Meetings
 from memory import Memory
 from planner import Planner
 from routines import Routines, split_steps
@@ -86,6 +87,7 @@ class Skills:
         self.popup, self.apps, self.timers = popup, {}, []
         self.memory, self.routines, self.agenda = Memory(), Routines(), Agenda()
         self.planner = Planner(self.agenda, lambda url: self._url(url))
+        self.meetings = Meetings(popup, self.agenda, self._open_file)
         self.tell = None  # set by the main loop, so a routine can say something before it is finished
         threading.Thread(target=self._load_apps, daemon=True).start()
 
@@ -108,6 +110,11 @@ class Skills:
 
     def _url(self, url):
         self._run("System32/rundll32.exe", "url.dll,FileProtocolHandler", url)
+
+    def _open_file(self, path):
+        """Open a file or folder on the Windows side with whatever normally opens it."""
+        windows = subprocess.run(["wslpath", "-w", str(path)], capture_output=True, text=True, timeout=10).stdout.strip()
+        self._run("explorer.exe", windows)
 
     def _find_app(self, name):
         if name in self.apps:
@@ -264,7 +271,7 @@ class Skills:
         """Return what to say if this is a direct command, otherwise None."""
         s = self._tidy(said)
         taken = lambda name: phrases.is_goodbye(name) or phrases.is_shutdown(name) or self._understands(name)
-        return self._about_her(s) or self.routines.edit(s, self._understands, taken) or self.memory.handle(s, said) \
+        return self._about_her(s) or self.meetings.handle(self._tidy(said, lower=False)) or self.routines.edit(s, self._understands, taken) or self.memory.handle(s, said) \
             or self.planner.handle(self._tidy(said, lower=False)) or self._routine(s) or self.agenda.brief(s, self.weather, phrases.OWNER) or self._several(s) or self._one(s) \
             or self.planner.missed(s)
 

@@ -106,7 +106,7 @@ def chat(mic, room_noise, ears, brain, speaker, popup, skills) -> bool:
         if phrases.is_shutdown(said):
             speaker.say(random.choice(phrases.SHUTDOWNS))
             return False
-        if phrases.is_goodbye(said):
+        if phrases.is_goodbye(said) and not skills.meetings.ends(said):
             bye = random.choice(phrases.GOODBYES)
             popup.send("SAY", bye)
             speaker.say(bye)
@@ -160,6 +160,7 @@ def main():
     brain.warm_up()
     wake = Wake(extra=0.0 if voice else 0.15)  # pickier when nothing else checks who is talking
     mic = Mic()
+    mic.also = skills.meetings.room
     recent = collections.deque(maxlen=WINDOW)  # the last two seconds of sound
     volumes = collections.deque(maxlen=60)     # used to learn how loud the room is
     almost, hide_at = 0.0, 0.0
@@ -182,8 +183,16 @@ def main():
             hide_at = 0.0
             popup.send("HIDE")
         for text in skills.due():
+            skills.meetings.paused = True
             announce_timer(text, speaker, popup)
+            skills.meetings.paused = False
             mic.flush()
+        skills.meetings.check()
+        if skills.meetings.notices and not hide_at:
+            text = skills.meetings.notices.pop(0)
+            print(f"  ({text})", flush=True)
+            popup.show(text, "Notes")  # shown without a sound, in case you are in another call
+            hide_at = time.time() + 9
         if not wake.heard(chunk):
             continue
 
@@ -203,8 +212,11 @@ def main():
         print("\nYes?", flush=True)
         popup.show(random.choice(phrases.GREETINGS), "Listening...")
         chime()
+        skills.meetings.paused = True  # what you tell her is not part of the meeting
         if not chat(mic, float(np.percentile(volumes, 25)), ears, brain, speaker, popup, skills):
+            skills.meetings.close()
             return 0
+        skills.meetings.paused = False
         popup.send("HIDE")
         brain.history = []
         mic.flush()

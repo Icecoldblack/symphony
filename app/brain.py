@@ -43,6 +43,13 @@ class Brain:
             emit(pending.strip())
         return full
 
+    def write(self, instructions, text, max_tokens):
+        """Written work, like a meeting summary. Not part of any chat."""
+        async def run():
+            messages = [self.Message(role=self.Role.SYSTEM, content=instructions), self.Message(role=self.Role.USER, content=text)]
+            return "".join([t async for t in self.engine.stream(messages, model=self.model, temperature=0.2, max_tokens=max_tokens, num_ctx=8192)])
+        return self.loop.run_until_complete(run()).strip()
+
     def warm_up(self):
         """Load the model into memory now, so the first real question is not slow."""
         self.history = [self.Message(role=self.Role.USER, content="Say ok.")]

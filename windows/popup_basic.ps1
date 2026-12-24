@@ -117,6 +117,7 @@ $off = $menu.Items.Add('Turn Symphony off')
 $tray.ContextMenuStrip = $menu
 
 $script:code = 0
+$script:rec = $false
 function Stop-Popup { $timer.Stop(); $win.Dispatcher.InvokeShutdown() }
 # Exit code 10 tells the listener to stop too, which also turns off the microphone
 function Stop-Symphony { $tray.Visible = $false; [Environment]::Exit(10) }
@@ -136,7 +137,11 @@ function Invoke-Line($line) {
                    $ui.Reply.Text = 'How can I help?'
                    $script:want = 1.0
                    $win.Show(); $win.Topmost = $true; Set-Place }
-        'HIDE'   { $script:want = 0.0 }
+        'HIDE'   { if ($script:rec) { $ui.Reply.Text = 'Recording this meeting'; $ui.Status.Text = 'Recording' } else { $script:want = 0.0 } }
+        # While recording, the popup stays open so it is never a secret
+        'REC'    { $script:rec = $text -ne 'off'
+                   if ($script:rec) { $script:want = 1.0; $tray.Text = 'Symphony is recording a meeting'; $win.Show(); $win.Topmost = $true; Set-Place }
+                   else { $tray.Text = 'Symphony is listening for Hey Symphony' } }
         'CLEAR'  { $ui.Reply.Text = '' }
         'KEYS'   { $code, $times = $text -split ' '
                    for ($i = 0; $i -lt [int]$times; $i++) { $keys.SendKeys([string][char][int]$code) } }

@@ -5,6 +5,8 @@ memory.json
 routines.json
 me.json
 calendar.json
+meeting.json
+Symphony Notes/
 *.ics
 log.txt
 symphony-log.txt

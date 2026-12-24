@@ -6,6 +6,7 @@ command per line, such as "SHOW" or "SAY Opening Spotify." See the table in the 
 import os
 import subprocess
 import threading
+import time
 
 from settings import HOME, WINDOWS
 
@@ -15,6 +16,7 @@ class Popup:
 
     def __init__(self):
         self.p, self.lock, self.ready = None, threading.Lock(), False
+        self.recording, self.on_exit = None, lambda: None
         self._open("popup.ps1")
 
     def _open(self, name):
@@ -31,12 +33,24 @@ class Popup:
         code = p.wait()
         if code == 10:  # the X was clicked, or "Turn Symphony off" in the tray menu
             print("Turned off from the popup.", flush=True)
+            self.on_exit()  # keep the notes of a meeting that was being recorded
             os._exit(0)
         if name == "popup.ps1":  # the island could not run here, so use the simpler card
             print(f"  (the island closed with code {code}, opening the simple popup)", flush=True)
             self._open("popup_basic.ps1")
             if self.ready:
                 self.send("READY")
+            if self.recording:
+                self.record(self.recording)
+
+    @property
+    def alive(self):
+        return bool(self.p) and self.p.poll() is None
+
+    def record(self, began):
+        """Show the red dot with a clock while recording. None hides it."""
+        self.recording = began
+        self.send("REC", str(int(time.time() - began)) if began else "off")
 
     def send(self, cmd, text=""):
         self.ready = self.ready or cmd == "READY"

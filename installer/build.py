@@ -35,7 +35,7 @@ def main(folder=None):
 
     files = [pack_text(f"app/{p.name}", f"$S/{p.name}") for p in sorted((ROOT / "app").glob("*.py"))]
     files += [pack_text(f"app/{n}", f"$S/{n}") for n in ("run.sh", "calendar_script.gs")]
-    files += [pack_text(f"windows/{n}", f"$APPDIR/{n}") for n in ("popup.ps1", "popup_basic.ps1", "keeper.ps1", "shortcuts.ps1")]
+    files += [pack_text(f"windows/{n}", f"$APPDIR/{n}") for n in ("popup.ps1", "popup_basic.ps1", "keeper.ps1", "shortcuts.ps1", "listen.ps1")]
 
     # The wake word model and the icon are not text, so they are stored as base64
     for source, target in (("app/wakeword.npz", "$S/wakeword.npz"), ("windows/symphony.ico", "$APPDIR/symphony.ico")):

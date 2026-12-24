@@ -13,10 +13,13 @@ APPS = ["Visual Studio Code", "Spotify", "Google Chrome", "Discord", "Notepad", 
 
 class FakePopup:
     def __init__(self):
-        self.sent = []
+        self.sent, self.alive, self.recording = [], True, None
 
     def send(self, *what):
         self.sent.append(what)
+
+    def record(self, began):
+        self.recording = began
 
 
 @pytest.fixture
@@ -26,6 +29,8 @@ def skills(monkeypatch, tmp_path):
     monkeypatch.setattr("memory.HOME", tmp_path)
     monkeypatch.setattr("routines.HOME", tmp_path)
     monkeypatch.setattr("agenda.SAVED", tmp_path / "calendar.json")
+    monkeypatch.setattr("meetings.STILL_ON", tmp_path / "meeting.json")
+    monkeypatch.setattr("meetings.Meetings.folder", staticmethod(lambda: tmp_path / "Symphony Notes"))
     s = Skills(FakePopup())
     s.apps = {clean(name): name + "!ID" for name in APPS}
     s.ran = []

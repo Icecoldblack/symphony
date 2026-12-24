@@ -39,6 +39,7 @@ class Mic:
         self.q: queue.Queue[bytes] = queue.Queue(maxsize=400)  # about 32 seconds
         self.p, self.frozen, self.worked, self.last_sound = None, False, False, time.time()
         self.connected = time.time()  # when the last connection was made
+        self.also = None  # gets every piece of sound too, for meeting notes
         threading.Thread(target=self._run, daemon=True).start()
 
     @property
@@ -94,6 +95,8 @@ class Mic:
                 else:
                     zeros, patience, self.last_sound, self.worked = 0, self.ZEROS, now, True
                     note("the microphone is working")
+                if self.also:
+                    self.also(data)
                 try:
                     self.q.put_nowait(data)
                 except queue.Full:

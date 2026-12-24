@@ -29,6 +29,7 @@ not work on a Mac. New to WSL? The [setup guide](#setup) starts from zero.
 | "What do I have tomorrow?", "Am I free Friday at 3?" | Checks your Google Calendar |
 | "Remind me to pick up the dog on Thursday at 5" | Adds it to your Google Calendar |
 | "Open Discord, set the volume to 40 and play Drake" | Does all three |
+| "Record this meeting" | Writes down who said what, and sums it up when you say "stop recording" |
 | "Work mode" | Runs a routine, and you can make your own by voice |
 | "Remember my exam is on the 14th" | Keeps it, so you can ask about it weeks later |
 | "Look up the best laptops for college" | Searches the web and sums it up |
@@ -82,6 +83,7 @@ One line of text per command, sent through a pipe:
 | `STATUS text` | Listening, thinking or speaking |
 | `LEVEL number` | How loud the sound is, which moves the dots |
 | `KEYS code times` | Press a media key |
+| `REC seconds`, `REC off` | Show or hide the red recording dot and its timer |
 
 If the X is clicked, the island closes with exit code 10 and Symphony turns off too.
 </details>
@@ -261,6 +263,23 @@ And add to it, in whatever words come out:
 If you leave out the day, she asks. If you leave out the time, reminders go off at 9 AM and she tells you so. "Remind me in
 20 minutes to check the oven" is spoken by her instead, so she has to be on. She can't make repeating events yet.
 
+## Meeting notes
+
+Say "record this meeting", or give it a name: "start recording, call it ColorStack meeting". If you don't, she uses the name of
+what is on your calendar. She hears your microphone and what the laptop is playing, so people on a call are included.
+
+* The island shrinks to a red dot and a timer the whole time. If she can't show the dot, she won't record.
+* "Hey Symphony, stop recording" ends it. She also stops after 20 minutes without talking, or after 4 hours.
+* The notes go in **Documents, Symphony Notes**: a summary and to dos on top, then the transcript with times.
+* Then say "open my meeting notes" or "what was my last meeting about".
+* "Delete the recording" stops it and throws the notes away.
+
+The sound is turned into text in pieces while you talk and is never saved. Everything happens on the laptop, so nothing is
+uploaded, unless your Documents folder syncs to a cloud. The summary comes from a small model and can take several
+minutes after a long meeting. Words, names and who said what can be wrong, so check anything important.
+
+**Tell everyone before you record.** Many places require it, and schools and jobs can have their own rules.
+
 ## Memory
 
 Say "remember that my locker is 212", "what do you remember", "forget about my locker" or
@@ -268,7 +287,7 @@ Say "remember that my locker is 212", "what do you remember", "forget about my l
 
 ## Privacy
 
-* Recordings are never saved. What you say is turned into text on the laptop and written to `log.txt` there.
+* Sound is never saved. What you say to her is turned into text on the laptop and written to `log.txt` there.
   The log is replaced each time she starts.
 * Your name, city, voiceprint, routines, Spotify sign in and what you ask her to remember stay in `~/.symphony` and are ignored by git.
 * Your calendar links stay in `~/.symphony` too. Event names are never sent to a web search or given to the language

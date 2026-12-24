@@ -81,6 +81,7 @@ echo "[5/5] Extras"
 [ -s "$S/voiceprint.json" ] && echo "  Your voice: taught" || echo "  Your voice: not taught yet, so she answers to anyone"
 [ -s "$S/spotify.json" ] && echo "  Spotify: connected" || echo "  Spotify: not connected"
 [ -s "$S/calendar.json" ] && echo "  Google Calendar: connected" || echo "  Google Calendar: not connected"
+"$PY" "$S/meetings.py" || true
 echo
 echo "  1 = teach her my voice"
 echo "  2 = connect Spotify"
