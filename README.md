@@ -98,21 +98,28 @@ These are not tests with real people, so expect different numbers in real life.
 
 You need Windows 10 or 11, WSL2 with Ubuntu or Debian, about 20 GB free, and 16 GB of memory or more.
 
-1. Build the installer with Python: `python installer/build.py`
-2. Double click `dist/Setup-Symphony.bat`. The first install downloads several GB.
-3. When it asks, teach her your voice and connect Spotify. You can skip both.
-4. To start her with Windows, press Win + R, type `shell:startup`, and copy `Hey-Symphony.bat` from
+1. If you don't have WSL yet, open PowerShell as administrator, run `wsl --install -d Ubuntu`, restart, and
+   pick a Linux username and password.
+2. Download [Setup-Symphony.bat](https://github.com/Icecoldblack/symphony/raw/main/Setup-Symphony.bat) and double
+   click it. Windows may warn you because it is a script from the internet. You can read all of it in a text
+   editor first. The first install downloads several GB.
+3. It asks for your name and city, so she knows what to call you and where to check the weather.
+4. When the menu shows, type 1 to teach her your voice, 2 to connect Spotify, or 3 for both. You can skip both, but
+   then she answers to anyone. Spotify needs Premium and your own free Client ID from
+   [developer.spotify.com](https://developer.spotify.com/dashboard), with `http://127.0.0.1:8898/callback` as the
+   redirect address.
+5. To start her with Windows, press Win + R, type `shell:startup`, and copy `Hey-Symphony.bat` from
    your desktop into that folder.
 
-Running setup again updates her and keeps your voice and Spotify sign in.
+Running setup again updates her and keeps your name, voice, Spotify sign in, memory and routines.
 
 The full install from an empty computer has only been tested with stand ins for the big downloads.
 The version on my laptop was installed in smaller steps.
 
 ## Make it yours
 
-Change [app/settings.py](app/settings.py) for your name, city, her voice and the speech model, then build
-and run setup again. Her personality and fixed lines are in [app/phrases.py](app/phrases.py).
+Run setup again and type 5 to change your name or city. For her voice or the speech model, change
+[app/settings.py](app/settings.py), build a new setup file with `python installer/build.py`, and run it. Her personality and fixed lines are in [app/phrases.py](app/phrases.py).
 
 ## Routines and memory
 
@@ -129,7 +136,7 @@ For memory, say "remember that my locker is 212", "what do you remember", "forge
 
 * Recordings are never saved. What you say is turned into text on the laptop and written to `log.txt` there.
   The log is replaced each time she starts.
-* Your voiceprint, routines, Spotify sign in and what you ask her to remember stay in `~/.symphony` and are ignored by git.
+* Your name, city, voiceprint, routines, Spotify sign in and what you ask her to remember stay in `~/.symphony` and are ignored by git.
 * These things do go online: web searches, song and video searches, and the place you ask the weather for.
 
 ## Limits

@@ -191,6 +191,8 @@ class Skills:
         recent = getattr(self, "place", (0, CITY))
         if not m and (re.search(r"\bthere\b", said.lower()) or "tomorrow" in said.lower()) and time.time() - recent[0] < 120:
             place = recent[1]
+        if not place:
+            return "I don't know your city yet. Say it with the question, like: what's the weather in Chicago. Or run setup again and pick 5."
         self.place = (time.time(), place)
         city, _, region = (p.strip() for p in place.partition(","))
         try:

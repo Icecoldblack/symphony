@@ -4,8 +4,8 @@ import datetime
 import re
 import sys
 
-from phrases import SYSTEM
-from settings import MAX_ANSWER_TOKENS, MEMORY, OWNER
+from phrases import SYSTEM, THEM
+from settings import MAX_ANSWER_TOKENS, MEMORY
 
 
 class Brain:
@@ -54,7 +54,7 @@ class Brain:
         self.history.append(self.Message(role=self.Role.USER, content=asked))
         # Only add memories that fit the question, because a longer prompt makes her slower
         facts_about_it = self.memory.for_model(text) if self.memory else ""
-        known = f" {OWNER} told you these facts, where 'my' and 'I' mean him:\n{facts_about_it}" if facts_about_it else ""
+        known = f" {THEM.capitalize() if THEM == 'the user' else THEM} told you these facts, where 'my' and 'I' mean them:\n{facts_about_it}" if facts_about_it else ""
         full = self.loop.run_until_complete(self._sentences(emit, MAX_ANSWER_TOKENS, known))
         # Remember only the question, not the web results, so later answers stay fast
         self.history[-1] = self.Message(role=self.Role.USER, content=text)

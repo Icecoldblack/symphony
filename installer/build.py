@@ -1,4 +1,4 @@
-"""Builds dist/Setup-Symphony.bat, one file that installs everything.
+"""Builds Setup-Symphony.bat, one file that installs everything.
 
 Run it with:  python installer/build.py
 
@@ -30,7 +30,7 @@ def setting(name):
     return re.search(rf'^{name} = "(.+?)"', read("app/settings.py"), re.M).group(1)
 
 
-def main():
+def main(folder=None):
     pick_linux = read("installer/pick_linux.bat.part").rstrip()
 
     files = [pack_text(f"app/{p.name}", f"$S/{p.name}") for p in sorted((ROOT / "app").glob("*.py"))]
@@ -54,11 +54,10 @@ def main():
     windows = read("installer/windows_part.bat").replace("{{PICK_LINUX}}", pick_linux)
     assert "{{" not in windows and "{{" not in re.sub(r"\{\{|\}\}", "", linux)
 
-    out = ROOT / "dist" / "Setup-Symphony.bat"
-    out.parent.mkdir(exist_ok=True)
+    out = (folder or ROOT) / "Setup-Symphony.bat"
     data = windows.replace("\n", "\r\n").encode("ascii") + b"#LINUX#\n" + linux.encode("ascii")
     out.write_bytes(data)
-    print(f"Built {out.relative_to(ROOT)} ({len(data) // 1024} KB)")
+    print(f"Built {out} ({len(data) // 1024} KB)")
 
 
 if __name__ == "__main__":

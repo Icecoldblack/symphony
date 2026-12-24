@@ -1,10 +1,10 @@
 """Everything you might want to change about Symphony lives here."""
+import json
 from pathlib import Path
 
-# Who she belongs to
-OWNER = "Uyi"
-OWNER_SOUNDS_LIKE = "oo-we"      # how the voice should say the name out loud
-CITY = "Atlanta, Georgia"        # used when you ask about the weather without a place
+# Who made her, and how the voice should say it out loud
+MAKER = "Uyi"
+MAKER_SOUNDS_LIKE = "oo-we"
 
 # Her voice and hearing
 VOICE = "en_GB-jenny_dioco-medium"   # any Piper voice name works here
@@ -18,6 +18,15 @@ MAX_ANSWER_TOKENS = 220  # keeps spoken answers short
 # Where her files live inside Linux
 HOME = Path.home() / ".symphony"
 WINDOWS = Path("/mnt/c/Windows")
+
+# Who is using her. Setup asks for these and saves them in me.json. They can be empty.
+try:
+    _me = json.loads((HOME / "me.json").read_text())
+except (OSError, ValueError):
+    _me = {}
+OWNER = _me.get("name", "")
+OWNER_SOUNDS_LIKE = _me.get("sounds_like", "") or OWNER
+CITY = _me.get("city", "")  # used when you ask about the weather without a place
 
 # Audio format used everywhere: 16,000 samples a second, handled in 80 ms pieces
 RATE = 16000

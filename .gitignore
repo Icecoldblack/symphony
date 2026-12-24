@@ -3,11 +3,11 @@ spotify.json
 voiceprint*.json
 memory.json
 routines.json
+me.json
 log.txt
 symphony-log.txt
 
 # Downloaded or built
-dist/
 voices/
 *.onnx
 *.onnx.json

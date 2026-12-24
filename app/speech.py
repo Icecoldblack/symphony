@@ -7,7 +7,7 @@ import numpy as np
 
 from audio import play
 from phrases import HER_NAME
-from settings import HOME, OWNER, OWNER_SOUNDS_LIKE, VOICE, WHISPER
+from settings import HOME, MAKER, MAKER_SOUNDS_LIKE, OWNER, OWNER_SOUNDS_LIKE, VOICE, WHISPER
 
 
 class Speaker:
@@ -18,7 +18,9 @@ class Speaker:
 
     def say(self, text: str):
         text = re.sub(r"[*_`#>]+", "", text).strip()  # symbols that should not be read aloud
-        text = re.sub(rf"\b{re.escape(OWNER)}\b", OWNER_SOUNDS_LIKE, text, flags=re.I)
+        for name, sound in ((OWNER, OWNER_SOUNDS_LIKE), (MAKER, MAKER_SOUNDS_LIKE)):
+            if name:
+                text = re.sub(rf"\b{re.escape(name)}\b", lambda m: sound, text, flags=re.I)
         for part in self.voice.synthesize(text) if text else ():
             if self.popup:
                 threading.Thread(target=self._pulse, args=(part.audio_int16_array, part.sample_rate), daemon=True).start()
