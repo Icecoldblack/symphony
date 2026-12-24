@@ -3,8 +3,11 @@
 A voice assistant for Windows that runs on my own laptop. I say "Hey Symphony", she checks that it is
 my voice, and a small black island drops down at the top of the screen to answer.
 
-There is no subscription and no API key for the AI. The language model, speech to text, voice ID and
-her voice all run on the laptop's CPU, with no graphics card needed.
+The AI is free to use, with no subscription and no API key. The language model, speech to text, voice ID
+and her voice all run on the laptop's CPU, with no graphics card needed.
+
+**Works on Windows 10 and 11 through WSL**, which is Microsoft's free way to run Linux inside Windows. It does
+not work on a Mac. New to WSL? The [setup guide](#setup) starts from zero.
 
 ![The island in four states: greeting, thinking, answering, and a longer answer](docs/island.png)
 
@@ -44,7 +47,7 @@ flowchart LR
     tts --> out([Speakers and island])
 ```
 
-Everything except the island runs in Linux through WSL. The parts I found most interesting:
+Everything except the island runs in Linux through [WSL](https://learn.microsoft.com/windows/wsl/about). The parts I found most interesting:
 
 * **A custom wake word.** No ready made model listens for "Hey Symphony", so this one is trained from
   scratch in NumPy using 904 computer voices. The first version was fooled by background talk, so I
@@ -94,27 +97,100 @@ strangers. Treat it as a convenience, not a lock.
 
 These are not tests with real people, so expect different numbers in real life.
 
-## Install
+## Setup
 
-You need Windows 10 or 11, WSL2 with Ubuntu or Debian, about 20 GB free, and 16 GB of memory or more.
+### What you need
 
-1. If you don't have WSL yet, open PowerShell as administrator, run `wsl --install -d Ubuntu`, restart, and
-   pick a Linux username and password.
-2. Download [Setup-Symphony.bat](https://github.com/Icecoldblack/symphony/raw/main/Setup-Symphony.bat) and double
-   click it. Windows may warn you because it is a script from the internet. You can read all of it in a text
-   editor first. The first install downloads several GB.
-3. It asks for your name and city, so she knows what to call you and where to check the weather.
-4. When the menu shows, type 1 to teach her your voice, 2 to connect Spotify, or 3 for both. You can skip both, but
-   then she answers to anyone. Spotify needs Premium and your own free Client ID from
-   [developer.spotify.com](https://developer.spotify.com/dashboard), with `http://127.0.0.1:8898/callback` as the
-   redirect address.
-5. To start her with Windows, press Win + R, type `shell:startup`, and copy `Hey-Symphony.bat` from
-   your desktop into that folder.
+* Windows 11, or Windows 10 build 19044 or newer. To check, press Win + R, type `winver` and press Enter.
+* 16 GB of memory or more, and about 20 GB of free space.
+* A microphone and speakers.
+* Optional: Spotify Premium, if you want her to play songs you ask for.
 
-Running setup again updates her and keeps your name, voice, Spotify sign in, memory and routines.
+### Step 1: Turn on WSL
 
-The full install from an empty computer has only been tested with stand ins for the big downloads.
-The version on my laptop was installed in smaller steps.
+Skip this if you already have Ubuntu or Debian in WSL.
+
+1. Click Start, type `PowerShell`, right click it and choose **Run as administrator**.
+2. Run this, then restart your computer:
+
+   ```powershell
+   wsl --install -d Ubuntu
+   ```
+
+3. Open **Ubuntu** from the Start menu. It asks you to make up a Linux username and password. The password
+   stays invisible while you type. Remember it, because Symphony's setup asks for it once.
+
+To check that it worked, run this in PowerShell. Your Ubuntu should be listed with a 2 under VERSION:
+
+```powershell
+wsl --list --verbose
+```
+
+If it says 1, run `wsl --set-version Ubuntu 2`.
+
+### Step 2: Install Symphony
+
+1. Download [Setup-Symphony.bat](https://github.com/Icecoldblack/symphony/raw/main/Setup-Symphony.bat). If the
+   browser shows it as text, right click the page and save it as `Setup-Symphony.bat`.
+2. Double click it. Windows may warn you because it is a script from the internet. You can read all of it in
+   Notepad first.
+3. Type your **Linux** password if it asks. The first install downloads several GB, so give it time.
+4. Answer the questions about your name and city. She uses them to talk to you and to check the weather.
+5. When the menu shows, type a number:
+
+   | Type | To |
+   | --- | --- |
+   | 1 | Teach her your voice. Without this she answers to anyone. |
+   | 2 | Connect Spotify (see step 3 first) |
+   | 3 | Do both |
+   | 4 | Test your microphone and speakers |
+   | 5 | Change your name or city |
+
+She starts when setup is done. Give her about a minute, then say "Hey Symphony".
+
+### Step 3: Connect Spotify (optional)
+
+1. Sign in at [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) and choose **Create app**.
+   Any name is fine.
+2. For the redirect address, enter exactly `http://127.0.0.1:8898/callback`. Tick **Web API** and save.
+3. Copy the **Client ID**. You do not need the Client Secret, so keep that to yourself.
+4. Run `Setup-Symphony.bat` again, type 2 and paste the Client ID.
+
+### Step 4: Start her with Windows (optional)
+
+Press Win + R, type `shell:startup` and press Enter. Copy `Hey-Symphony.bat` from your desktop into that folder.
+
+To start her by hand, double click `Hey-Symphony.bat` on your desktop. Clicking the X or saying "shut down" turns
+her off until you start her again.
+
+### If something goes wrong
+
+| Problem | Try this |
+| --- | --- |
+| `wsl --install` only shows a help page | WSL is already there. Run `wsl --install -d Ubuntu`. |
+| The Ubuntu download is stuck at 0% | Run `wsl --install --web-download -d Ubuntu` |
+| She does not hear you | Run setup and type 4. In Windows Settings, open Privacy and security, then Microphone, and let desktop apps use it. |
+| Still no sound | Run `wsl --update`, then `wsl --shutdown`, and start her again |
+| She hears you but does not answer | Run setup and type 1 to teach her your voice again, somewhere quiet |
+| Something else | Run the command below to see her log. Setup also saves `symphony-log.txt` next to the setup file. |
+
+```powershell
+wsl --cd ~ tail -n 20 .symphony/log.txt
+```
+
+### Update or remove
+
+Running a newer setup file updates her and keeps your name, voice, Spotify sign in, memory and routines.
+
+To remove her, delete `Hey-Symphony.bat` from your desktop and Startup folder, then run
+`wsl --cd ~ rm -r .symphony` in PowerShell. That also deletes your voiceprint, memory and Spotify sign in.
+OpenJarvis and Ollama stay installed.
+
+### Has this been tested?
+
+She runs on my laptop, which was set up in smaller steps. The full install from an empty computer has only been
+tested with stand ins for the big downloads. If you try it, please
+[open an issue](https://github.com/Icecoldblack/symphony/issues) and tell me how it went.
 
 ## Make it yours
 
