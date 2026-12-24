@@ -155,7 +155,7 @@ If it says 1, run `wsl --set-version Ubuntu 2`.
    | 5 | Change your name or city |
    | 6 | Connect Google Calendar (see step 4) |
 
-She starts when setup is done. Give her about a minute, then say "Hey Symphony".
+She starts when setup is done. Give her about a minute. When the island drops down and says "I'm up", say "Hey Symphony".
 
 ### Step 3: Connect Spotify (optional)
 
@@ -203,6 +203,7 @@ her off until you start her again.
 | She does not hear you | Run setup and type 4. In Windows Settings, open Privacy and security, then Microphone, and let desktop apps use it. |
 | Still no sound | Run `wsl --update`, then `wsl --shutdown`, and start her again |
 | She hears you but does not answer | Run setup and type 1 to teach her your voice again, somewhere quiet |
+| She stops answering, or didn't wake up with Windows | Double click `Hey-Symphony.bat` on your desktop. It restarts her. |
 | Something else | Run the command below to see her log. Setup also saves `symphony-log.txt` next to the setup file. |
 
 ```powershell

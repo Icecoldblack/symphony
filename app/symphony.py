@@ -165,9 +165,17 @@ def main():
     almost, hide_at = 0.0, 0.0
     print("\n" + READY, flush=True)
     popup.send("READY")
+    popup.show(phrases.IM_UP, "Ready")  # so you know when you can start talking to her
+    hide_at, told_deaf = time.time() + 5, False
 
     while True:
         chunk = mic.read()
+        if mic.trouble and not told_deaf:
+            print("  (no sound from the microphone for a while)", flush=True)
+            popup.show(phrases.CANT_HEAR, "No microphone")
+            hide_at, told_deaf = time.time() + 10, True
+        elif told_deaf and not mic.trouble:
+            told_deaf = False
         recent.append(chunk)
         volumes.append(loudness(chunk))
         if hide_at and time.time() > hide_at:

@@ -26,32 +26,97 @@ def loudness(chunk: bytes) -> float:
 
 
 class Mic:
-    """Records all the time in the background and hands out 80 ms pieces."""
+    """Records all the time in the background and hands out 80 ms pieces.
+
+    Right after Windows starts, or after sleep, the microphone can be missing, frozen, or connected
+    but sending nothing but zeros. Then she connects again instead of listening to nothing forever.
+    """
+    ZEROS = 6.0   # seconds of pure zeros before reconnecting, if it never sent real sound
+    QUIET = 120.0  # the same once it did work, because noise removal can make a quiet room pure zeros
+    FROZEN = 5.0  # seconds without any data at all before reconnecting
 
     def __init__(self):
         self.q: queue.Queue[bytes] = queue.Queue(maxsize=400)  # about 32 seconds
+        self.p, self.frozen, self.worked, self.last_sound = None, False, False, time.time()
+        self.connected = time.time()  # when the last connection was made
         threading.Thread(target=self._run, daemon=True).start()
+
+    @property
+    def trouble(self):
+        """True if she really can't hear, and it isn't just a quiet room."""
+        return time.time() - self.last_sound > 45 and (self.frozen or not self.worked)
+
+    @staticmethod
+    def _source():
+        """Find the real microphone. Sources named "monitor" only repeat what the speakers play."""
+        try:
+            out = subprocess.run(["pactl", "list", "short", "sources"], capture_output=True, text=True, timeout=5).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        names = [line.split("\t")[1] for line in out.splitlines() if "\t" in line]
+        return next((n for n in names if not n.endswith(".monitor")), None)
 
     def _run(self):
         size = CHUNK * 2  # two bytes per sample
+        patience, said = self.ZEROS, ""
+
+        def note(text):
+            nonlocal said
+            if text != said:
+                print(f"  ({text})", flush=True)
+                said = text
+
         while True:
-            p = subprocess.Popen(
-                ["parec", "--format=s16le", f"--rate={RATE}", "--channels=1", "--latency-msec=80"],
+            source = self._source()
+            if not source:
+                note("waiting for the microphone")
+                time.sleep(2)
+                continue
+            self.p = subprocess.Popen(
+                ["parec", f"--device={source}", "--format=s16le", f"--rate={RATE}", "--channels=1", "--latency-msec=80"],
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            while len(data := p.stdout.read(size)) == size:
+            self.connected = time.time()
+            zeros, last = 0, time.time()
+            while len(data := self.p.stdout.read(size)) == size:
+                now = time.time()
+                if now - last > 20:  # the laptop was asleep, and old connections often stay silent after that
+                    note("the laptop was asleep, connecting again")
+                    self.p.kill()
+                    break
+                last = now
+                if data.count(0) == size:
+                    zeros += 1
+                    if zeros * SECONDS_PER_CHUNK > (self.QUIET if self.worked else patience):
+                        note("the microphone is only sending silence, connecting again")
+                        patience = min(patience * 1.5, 30)  # it may just be muted, so slow down
+                        self.p.kill()
+                        break
+                else:
+                    zeros, patience, self.last_sound, self.worked = 0, self.ZEROS, now, True
+                    note("the microphone is working")
                 try:
                     self.q.put_nowait(data)
                 except queue.Full:
                     self.flush()  # nobody was reading, so the old sound is useless
-            p.wait()
-            time.sleep(2)  # the microphone went away, so wait and try again
+            if self.p.poll() is None:
+                self.p.kill()
+            elif not self.worked:
+                time.sleep(1)  # it would not even start, so do not hurry
+            self.p.wait()
+            time.sleep(0.1)
 
     def read(self) -> bytes:
-        while True:
-            try:
-                return self.q.get(timeout=10)
-            except queue.Empty:
-                print("  (no sound from the microphone, still trying)", flush=True)
+        """The next piece of sound, or plain silence while the microphone is gone."""
+        try:
+            data = self.q.get(timeout=SECONDS_PER_CHUNK if self.frozen else self.FROZEN)
+            self.frozen = False
+            return data
+        except queue.Empty:
+            self.frozen = True
+            if time.time() - self.connected > self.FROZEN and self.p and self.p.poll() is None:
+                self.connected = time.time()
+                self.p.kill()  # connected but frozen, so _run will connect again
+            return bytes(CHUNK * 2)
 
     def flush(self):
         """Throw away everything heard so far, for example her own voice."""

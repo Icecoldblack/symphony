@@ -36,6 +36,8 @@ GREETINGS = _named("What's good, NAME?", "Yo, NAME.", "You rang?", "I'm up, I'm 
 GOODBYES = _named("Later, NAME.", "Peace out.", "Alright, see ya.", "Bye. I'll just be here, listening for my name.",
                   "Catch you later, NAME.", "Cool, back to my nap.")
 SHUTDOWNS = _named("Alright, clocking out. Later, NAME.", "Shutting down. Try not to miss me.", "Goodnight, NAME.")
+IM_UP = _named("I'm up, NAME. Just say Hey Symphony.")[0]
+CANT_HEAR = "I can't hear your microphone. Check that it's on and not muted. I'll keep trying."
 NOT_SURE_ITS_YOU = _named("Was that you, NAME? Say it again.")[0]
 
 # Her maker stays the same no matter who is using her
