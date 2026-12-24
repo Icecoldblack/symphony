@@ -191,8 +191,12 @@ delete it in your Google account.
 
 Press Win + R, type `shell:startup` and press Enter. Copy `Hey-Symphony.bat` from your desktop into that folder.
 
+From then on she works like any other background app: she starts hidden when you sign in, reconnects after sleep, and a
+small keeper starts her again within a minute or so if Linux restarts or something crashes.
+
 To start her by hand, double click `Hey-Symphony.bat` on your desktop. Clicking the X or saying "shut down" turns
-her off until you start her again.
+her off until you start her again. Do that before `wsl --shutdown`, or she will start Linux again. She can't hear you while the
+laptop is asleep.
 
 ### If something goes wrong
 

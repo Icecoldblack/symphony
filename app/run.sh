@@ -19,7 +19,9 @@ for try in 1 2 3 4 5; do
   "$HOME/.openjarvis/.venv/bin/python" "$S/symphony.py"
   code=$?
   # 0 means you turned her off. 130 and 143 mean setup or a new start closed her.
-  case $code in 0|130|143) exit 0 ;; esac
+  # Ending with 77 tells keeper.ps1 not to start her again.
+  case $code in 0|130|143) exit 77 ;; esac
   echo "  (she stopped with code $code, try $try of 5)"
   sleep $((try * 5))
 done
+exit 1

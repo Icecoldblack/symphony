@@ -2726,10 +2726,12 @@ for try in 1 2 3 4 5; do
   "$HOME/.openjarvis/.venv/bin/python" "$S/symphony.py"
   code=$?
   # 0 means you turned her off. 130 and 143 mean setup or a new start closed her.
-  case $code in 0|130|143) exit 0 ;; esac
+  # Ending with 77 tells keeper.ps1 not to start her again.
+  case $code in 0|130|143) exit 77 ;; esac
   echo "  (she stopped with code $code, try $try of 5)"
   sleep $((try * 5))
 done
+exit 1
 FILE_END
 cat > "$S/calendar_script.gs" <<'FILE_END'
 // Lets Symphony add things to your Google Calendar. It lives in your own Google account.
@@ -3255,6 +3257,29 @@ $timer.Start()
 $tray.Visible = $false
 $tray.Dispose()
 exit $script:code
+FILE_END
+cat > "$APPDIR/keeper.ps1" <<'FILE_END'
+# Keeps Symphony running like any other background app. Started hidden by Hey-Symphony.bat.
+# It starts her, waits, and starts her again if she ever stops without being told to,
+# for example when Linux restarts or something crashes.
+
+$TurnedOff = 77  # run.sh ends with this when you turn her off or a newer copy takes over
+$wait = 10
+
+while ($true) {
+    $started = Get-Date
+    $options = "$env:SYMPHONY_DISTRO --cd ~ -e bash .symphony/run.sh".Trim()
+    try {
+        $p = Start-Process wsl.exe -WindowStyle Hidden -PassThru -ArgumentList $options
+        $null = $p.Handle  # without this, Windows PowerShell forgets the exit code
+        $p.WaitForExit()
+        if ($p.ExitCode -eq $TurnedOff) { exit }
+    } catch { }
+
+    # If she keeps failing right away, wait longer each time, up to 5 minutes
+    if (((Get-Date) - $started).TotalSeconds -gt 120) { $wait = 10 } else { $wait = [Math]::Min($wait * 2, 300) }
+    Start-Sleep -Seconds $wait
+}
 FILE_END
 base64 -d > "$S/wakeword.npz" <<'FILE_END'
 UEsDBC0AAAAIAAAAIQDZtrro//////////8FABQAbi5ucHkBABAAiAAAAAAAAABIAAAAAAAAAJvsF+obEMnIUMZQrZ6SWpxcpG6loG6TaaGuo6Cell9UUpSY
@@ -4799,7 +4824,7 @@ AA4ADgDfAgAAzhkCAAAA
 FILE_END
 sed 's/$/\r/' > "$APPDIR/Hey-Symphony.bat" <<'FILE_END'
 @echo off
-rem Starts Symphony hidden in the background. Opening it again restarts her.
+rem Starts Symphony hidden in the background and keeps her running. Opening it again restarts her.
 setlocal
 title Hey Symphony
 set "TRIES=0"
@@ -4819,7 +4844,8 @@ if %TRIES% geq 12 exit /b
 ping -n 6 127.0.0.1 >nul
 goto find
 :run
-powershell -NoProfile -WindowStyle Hidden -Command "Start-Process wsl.exe -WindowStyle Hidden -ArgumentList '%DISTRO% --cd ~ -e bash .symphony/run.sh'"
+set "SYMPHONY_DISTRO=%DISTRO%"
+powershell -NoProfile -WindowStyle Hidden -Command "Start-Process powershell.exe -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File {0}{1}\Symphony\keeper.ps1{0}' -f [char]34, $env:LOCALAPPDATA)"
 FILE_END
 wslpath -w "$APPDIR/popup.ps1" > "$S/popup.path"
 "$PY" -c "import sys; sys.path.insert(0, '$S'); from wakeword import Wake; Wake().heard(bytes(2560))"
