@@ -19,6 +19,9 @@ her voice all run on the laptop's CPU, with no graphics card needed.
 | "Pause the music", "Set the volume to 40" | Controls sound and media |
 | "Set a 10 minute timer" | Chimes and tells you when it is done |
 | "Do I need a jacket?" | Checks the forecast |
+| "Open Discord, set the volume to 40 and play Drake" | Does all three |
+| "Work mode" | Runs a routine, and you can make your own by voice |
+| "Remember my exam is on the 14th" | Keeps it, so you can ask about it weeks later |
 | "Look up the best laptops for college" | Searches the web and sums it up |
 | "Explain recursion to me" | Asks the language model, and you can follow up |
 | "See ya" | Hides her until next time |
@@ -111,16 +114,28 @@ The version on my laptop was installed in smaller steps.
 Change [app/settings.py](app/settings.py) for your name, city, her voice and the speech model, then build
 and run setup again. Her personality and fixed lines are in [app/phrases.py](app/phrases.py).
 
+## Routines and memory
+
+She starts with "work mode" and "study mode". Make or change one by voice:
+
+> When I say game time, open Discord, set the volume to 60 and play Kendrick Lamar.
+
+You can also ask "what routines do I have", "what does work mode do" or "delete work mode".
+
+For memory, say "remember that my locker is 212", "what do you remember", "forget about my locker" or
+"forget everything". She keeps up to 40 things and refuses passwords and card numbers.
+
 ## Privacy
 
 * Recordings are never saved. What you say is turned into text on the laptop and written to `log.txt` there.
   The log is replaced each time she starts.
-* Your voiceprint and Spotify sign in stay in `~/.symphony` and are ignored by git.
+* Your voiceprint, routines, Spotify sign in and what you ask her to remember stay in `~/.symphony` and are ignored by git.
 * These things do go online: web searches, song and video searches, and the place you ask the weather for.
 
 ## Limits
 
-* The language model is small. It can be wrong, and it is weak at hard math and long tasks.
+* The language model is small and runs without a graphics card, so answers to open questions can take 10 seconds
+  or more. It can be wrong, and it is weak at hard math and long tasks.
 * She checks your voice only on "Hey Symphony", not on what comes after it.
 * She cannot see your files, email or calendar.
 
@@ -134,7 +149,7 @@ training/    how the wake word model is made
 tests/       run with: python -m pytest tests
 ```
 
-The tests need `numpy`, `httpx` and `pytest`, and run on Linux or WSL. They use a pretend Spotify and a pretend Windows.
+The tests need `numpy`, `httpx`, `pyopen-wakeword` and `pytest`, and run on Linux or WSL. They use a pretend Spotify and a pretend Windows.
 
 ## Credits
 

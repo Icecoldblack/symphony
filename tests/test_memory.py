@@ -91,3 +91,11 @@ def test_asks_what_to_remember(skills):
     assert skills.handle("Remember that.").startswith("Remember what?")
     skills.handle("Note to self, my locker is 212.")
     assert [f["text"] for f in skills.memory.facts] == ["my locker is 212"]
+
+
+def test_model_only_gets_facts_that_fit(skills):
+    skills.handle("Remember my locker is 212.")
+    skills.handle("Remember my exam is on the 14th.")
+    assert "14th" in skills.memory.for_model("How should I study for my exam?")
+    assert "212" not in skills.memory.for_model("How should I study for my exam?")
+    assert skills.memory.for_model("Explain recursion.") == ""

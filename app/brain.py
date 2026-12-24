@@ -5,11 +5,11 @@ import re
 import sys
 
 from phrases import SYSTEM
-from settings import MAX_ANSWER_TOKENS, MEMORY
+from settings import MAX_ANSWER_TOKENS, MEMORY, OWNER
 
 
 class Brain:
-    def __init__(self):
+    def __init__(self, memory=None):
         from openjarvis.core.config import load_config
         from openjarvis.core.types import Message, Role
         from openjarvis.engine import get_engine
@@ -22,15 +22,15 @@ class Brain:
         self.engine = setup_security(config, found[1]).engine
         self.model = config.intelligence.default_model or "qwen3.5:4b"
         self.loop = asyncio.new_event_loop()
-        self.history = []
+        self.memory, self.history = memory, []
 
-    async def _sentences(self, emit, max_tokens):
+    async def _sentences(self, emit, max_tokens, known=""):
         """Stream an answer and hand over each sentence as soon as it is finished.
 
         This lets her start talking before the whole answer exists.
         """
         today = datetime.date.today().strftime(" Today is %A, %B %-d, %Y.")
-        messages = [self.Message(role=self.Role.SYSTEM, content=SYSTEM + today), *self.history[-MEMORY:]]
+        messages = [self.Message(role=self.Role.SYSTEM, content=SYSTEM + today + known), *self.history[-MEMORY:]]
         full = pending = ""
         async for token in self.engine.stream(messages, model=self.model, temperature=0.75,
                                               max_tokens=max_tokens, num_ctx=8192):
@@ -52,7 +52,10 @@ class Brain:
     def reply(self, text, emit, facts=None):
         asked = f"{text}\n\nWeb results:\n{facts}\n\nAnswer my question from these results." if facts else text
         self.history.append(self.Message(role=self.Role.USER, content=asked))
-        full = self.loop.run_until_complete(self._sentences(emit, MAX_ANSWER_TOKENS))
+        # Only add memories that fit the question, because a longer prompt makes her slower
+        facts_about_it = self.memory.for_model(text) if self.memory else ""
+        known = f" {OWNER} told you these facts, where 'my' and 'I' mean him:\n{facts_about_it}" if facts_about_it else ""
+        full = self.loop.run_until_complete(self._sentences(emit, MAX_ANSWER_TOKENS, known))
         # Remember only the question, not the web results, so later answers stay fast
         self.history[-1] = self.Message(role=self.Role.USER, content=text)
         self.history.append(self.Message(role=self.Role.ASSISTANT, content=full))

@@ -55,9 +55,11 @@ def answer(said, brain, speaker, popup, skills):
         sentences.put(s)
 
     print("Symphony: ", end="", flush=True)
+    started = time.time()
+    skills.tell = emit  # so a routine can say something before it is finished
     try:
         done = skills.handle(said)
-        search_for = None if done else skills.needs_web(said)
+        search_for = None if done or skills.memory.knows(said) else skills.needs_web(said)
         if done:
             emit(done)
         elif search_for:
@@ -73,6 +75,7 @@ def answer(said, brain, speaker, popup, skills):
     except Exception as e:
         emit("Sorry, something went wrong.")
         print(f"\n  ({type(e).__name__}: {e})")
+    print(f"\n  (took {time.time() - started:.1f} seconds)", end="", flush=True)
     sentences.put(None)
     talking.join()
     print(flush=True)
@@ -153,7 +156,7 @@ def main():
     popup = Popup()
     print("Waking Symphony up. This takes a little while...", flush=True)
     skills, voice = Skills(popup), VoiceID.load()
-    speaker, ears, brain = Speaker(popup), Ears(), Brain()
+    speaker, ears, brain = Speaker(popup), Ears(), Brain(skills.memory)
     brain.warm_up()
     wake = Wake(extra=0.0 if voice else 0.15)  # pickier when nothing else checks who is talking
     mic = Mic()

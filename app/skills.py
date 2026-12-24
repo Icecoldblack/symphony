@@ -4,6 +4,7 @@ Commands are matched with plain rules instead of the model. That makes them fast
 impossible for a web page or a confused model to trigger: only words you actually said can run one.
 On purpose there is nothing here that can close apps, delete files or shut the computer down.
 """
+import copy
 import datetime
 import difflib
 import json
@@ -17,6 +18,8 @@ from urllib.parse import quote, quote_plus
 import httpx
 
 import phrases
+from memory import Memory
+from routines import Routines, split_steps
 from settings import CITY, WINDOWS
 
 SITES = {
@@ -54,6 +57,10 @@ WMO = {0: "clear", 1: "mostly clear", 2: "partly cloudy", 3: "cloudy", 45: "fogg
        85: "snow showers", 86: "snow showers", 95: "thunderstorms", 96: "thunderstorms", 99: "thunderstorms"}
 
 
+# Replies that a routine does not need to say out loud, because you can see or hear them happen
+QUIET = ("Opening", "Playing", "Volume set", "Turned it", "Okay", "Timer set", "Skipping", "Going back")
+
+
 def clean(s):
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9+# ]+", " ", s.lower())).strip()
 
@@ -75,6 +82,8 @@ class Skills:
         except ImportError:
             self.spotify = None
         self.popup, self.apps, self.timers = popup, {}, []
+        self.memory, self.routines = Memory(), Routines()
+        self.tell = None  # set by the main loop, so a routine can say something before it is finished
         threading.Thread(target=self._load_apps, daemon=True).start()
 
     # ---- opening things ----
@@ -238,26 +247,73 @@ class Skills:
         return None
 
     # ---- deciding ----
-    def handle(self, said):
-        """Return what to say if this is a direct command, otherwise None.
+    @staticmethod
+    def _tidy(said):
+        """Drop polite words at the front: "Can you please open Spotify?" becomes "open spotify"."""
+        s = said.strip().lower().replace("\u2019", "'")
+        return re.sub(rf"^(?:(?:hey|ok|okay|please|now|can you|could you|will you|i want you to|go ahead and|{phrases.HER_NAME})[ ,]+)+",
+                      "", s).strip(" .!?")
 
-        Each kind of command has its own small method. The first one that understands wins,
-        so the order matters: "play X on YouTube" has to be checked before "play X".
+    def handle(self, said):
+        """Return what to say if this is a direct command, otherwise None."""
+        s = self._tidy(said)
+        taken = lambda name: phrases.is_goodbye(name) or phrases.is_shutdown(name) or self._understands(name)
+        return self._about_her(s) or self.routines.edit(s, self._understands, taken) or self.memory.handle(s, said) \
+            or self._routine(s) or self._several(s) or self._one(s)
+
+    def _one(self, said):
+        """Do a single command.
+
+        Each kind has its own small method. The first one that understands wins, so the order
+        matters: "play X on YouTube" has to be checked before "play X".
         """
-        # Drop polite words at the front: "Can you please open Spotify?" becomes "open spotify"
-        s = re.sub(r"^(?:(?:hey|ok|okay|please|now|can you|could you|will you|i want you to|go ahead and)[ ,]+)+",
-                   "", said.strip().lower()).strip(" .!?")
+        s = self._tidy(said)
         # "Open Spotify and play Drake" is really just "play Drake on Spotify"
         s = re.sub(r"^(open|launch|start)( up)? spotify and (play .+)$", r"\3 on spotify", s)
         if re.fullmatch(r"(start|launch)( up)? spotify", s):
             s = "open spotify"
 
-        for command in (self._about_her, self._open_spotify, self._timer, self._clock, self._sound,
+        for command in (self._open_spotify, self._timer, self._clock, self._sound,
                         self._lock, self._youtube, self._play_song, self._google, self._open_things):
             reply = command(s)
             if reply:
                 return reply
         return self.weather(said) if self._is_weather(s) else None
+
+    def _understands(self, step):
+        """Try a command without doing it. True if it would work."""
+        trial = copy.copy(self)
+        trial.popup = type("Silent", (), {"send": lambda *a: None})()
+        trial._run = lambda *a: None
+        trial._find_video = lambda query: None
+        trial.weather = lambda said: "ok"
+        trial.timers, trial.spotify = list(self.timers), None
+        reply = trial._one(step)
+        return bool(reply) and not reply.startswith("I couldn't find an app")
+
+    def _several(self, s):
+        """"Open Discord, set the volume to 40 and play Drake" is three commands."""
+        parts = split_steps(s)
+        if len(parts) < 2 or (len(parts) == 2 and re.match(r"(open|launch|start)( up)? spotify$", parts[0]) and parts[1].startswith("play")):
+            return None
+        if not all(self.routines.find(p) or self._understands(p) for p in parts):
+            return None
+        return " ".join(self._routine(p) or self._one(p) or "" for p in parts).strip()
+
+    def _routine(self, s):
+        name = self.routines.find(s)
+        if not name:
+            return None
+        hello = f"{name.capitalize()}. Let's go."
+        if self.tell:
+            self.tell(hello)
+        extra = []
+        for step in self.routines.all[name]:
+            reply = self._one(step) or f"I didn't understand the step: {step}."
+            if not reply.startswith(QUIET):
+                extra.append(reply)
+        end = " ".join(extra) or "All set."
+        return end if self.tell else f"{hello} {end}"
 
     def _about_her(self, s):
         """Who made you, what is your name, who am I."""

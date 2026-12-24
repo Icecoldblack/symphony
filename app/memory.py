@@ -10,7 +10,7 @@ import time
 
 from settings import HOME
 
-MOST = 40          # every fact is read by the model on each question, so more would slow her down
+MOST = 40          # how many facts she keeps
 LONGEST = 200      # letters in one fact
 DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 PRIVATE = re.compile(r"\b(password|passcode|pin (number|code)|my pin|social security|(credit|debit) card|bank account|routing number)\b", re.I)
@@ -67,8 +67,11 @@ class Memory:
             json.dump(self.facts, f, indent=1)
         new.replace(self.path)
 
-    def for_model(self):
-        return "\n".join(f"- {f['text']} (told you on {f['day']})" for f in self.facts)
+    def for_model(self, question):
+        """The saved facts that share a word with the question, as text for the language model."""
+        asked = words(question)
+        found = [f for f in self.facts if asked & words(f["text"])][-6:]
+        return "\n".join(f"- {f['text']} (told you on {f['day']})" for f in found)
 
     def knows(self, question):
         """True if a question about "my" something is about a saved fact."""
