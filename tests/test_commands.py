@@ -4,32 +4,7 @@ import time
 import pytest
 
 import phrases
-from skills import Skills, clean
-
-APPS = ["Visual Studio Code", "Spotify", "Google Chrome", "Discord", "Notepad", "Zoom Workplace",
-        "IntelliJ IDEA Community Edition 2024.3", "Visual Studio Installer"]
-
-
-class FakePopup:
-    def __init__(self):
-        self.sent = []
-
-    def send(self, *what):
-        self.sent.append(what)
-
-
-@pytest.fixture
-def skills(monkeypatch):
-    monkeypatch.setattr(Skills, "_load_apps", lambda self: None)
-    s = Skills(FakePopup())
-    s.apps = {clean(name): name + "!ID" for name in APPS}
-    s.ran = []
-    monkeypatch.setattr(s, "_run", lambda *args: s.ran.append(" ".join(args)))
-    monkeypatch.setattr(s, "_find_video", lambda query: None)
-    monkeypatch.setattr(s, "weather", lambda said: "WEATHER")
-    s.spotify = None
-    return s
-
+from skills import Skills
 
 @pytest.mark.parametrize("said, reply, target", [
     ("Open Spotify.", "Opening Spotify.", "Spotify!ID"),

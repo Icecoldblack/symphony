@@ -1,6 +1,8 @@
 # Private: never commit these
 spotify.json
 voiceprint*.json
+memory.json
+routines.json
 log.txt
 symphony-log.txt
 
