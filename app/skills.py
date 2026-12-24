@@ -265,7 +265,7 @@ class Skills:
         s = self._tidy(said)
         taken = lambda name: phrases.is_goodbye(name) or phrases.is_shutdown(name) or self._understands(name)
         return self._about_her(s) or self.routines.edit(s, self._understands, taken) or self.memory.handle(s, said) \
-            or self.planner.handle(self._tidy(said, lower=False)) or self._routine(s) or self._several(s) or self._one(s) \
+            or self.planner.handle(self._tidy(said, lower=False)) or self._routine(s) or self.agenda.brief(s, self.weather, phrases.OWNER) or self._several(s) or self._one(s) \
             or self.planner.missed(s)
 
     def _one(self, said):

@@ -115,3 +115,145 @@ def test_connecting(monkeypatch, tmp_path, capsys, now):
     assert oct(os.stat(tmp_path / "calendar.json").st_mode)[-3:] == "600"
     out = capsys.readouterr().out
     assert "isn't the iCal link" in out and "private-abc" not in out
+
+
+# Every one of these is asking what is on the calendar
+WAYS_TO_ASK = """
+Can you read my calendar?
+Can you see my calendar?
+Read my Google Calendar
+Read what's on my Google Calendar and tell me
+Tell me what's on my calendar today
+Tell me what I have today
+What I got today?
+What do I got going on tomorrow?
+Can you tell me what's on my schedule for tomorrow
+What's my day looking like?
+How does my day look?
+How's my week looking?
+What are my plans for tomorrow?
+Do I have any plans on Friday?
+What events do I have this week?
+What meetings do I have tomorrow?
+Is there anything on my calendar for Friday?
+Look at my calendar and tell me what I'm doing on Saturday
+Why can't you read my calendar?
+Can you check what I have on Thursday?
+What am I supposed to do today?
+Give me a rundown of my schedule
+What's the plan for tomorrow?
+Show me what's on my calendar this weekend
+Do you know what I have tomorrow?
+Am I doing anything tonight?
+What's happening on my calendar?
+Do I have a busy day tomorrow?
+What's on Google Calendar?
+Anything I need to do tomorrow?
+What classes do I have on Monday?
+Let me know what's on my agenda
+So what do I have for today
+Read me my schedule for Friday
+What's up with my schedule this week?
+Can you go through my calendar for tomorrow?
+What do I got today
+Yo what's on my schedule
+Tell me my schedule for Monday
+What have I got going on this weekend?
+Do I got anything tomorrow
+You see anything on my calendar for tonight?
+Could you please read out my agenda for the week
+Am I busy on Friday?
+What's going on with my calendar tomorrow?
+What's on the calendar for Saturday?
+Summarize my calendar for this week
+Is my calendar free tomorrow?
+What do I need to do today?
+Any events tomorrow?
+What's my schedule look like next week?
+I wanna know what I have tomorrow
+Do I have class on Monday?
+Is there a meeting on Friday?
+""".strip().splitlines()
+
+NOT_ASKING = """
+What should I do today?
+What's the weather today?
+What's going on in Atlanta today?
+What's the news today?
+Open my calendar
+How was my day?
+What day is it today?
+What time is it tomorrow?
+What is a calendar?
+Tell me a joke about calendars
+How do I add an event to my calendar?
+What can you do?
+Do I have to pay taxes this week?
+I have a headache today
+I'm tired today
+What did I say?
+What's the score of the Hawks game tonight?
+Who plays tonight?
+Is it going to rain tomorrow?
+Can you see me?
+How are you today?
+What's happening in the world this week?
+Do I have time to nap today?
+What movies are out this weekend?
+What's the difference between Google Calendar and Outlook?
+I had a good day today
+Read me a story
+Can you see my screen?
+Look at this
+""".strip().splitlines()
+
+
+@pytest.mark.parametrize("said", WAYS_TO_ASK)
+def test_many_ways_to_ask(said):
+    asked = Agenda(watch=False).understand(said.lower(), dt.date(2026, 12, 23))
+    assert asked and asked[0] == "days"
+
+
+@pytest.mark.parametrize("said", NOT_ASKING)
+def test_not_about_the_calendar(said):
+    assert Agenda(watch=False).understand(said.lower(), dt.date(2026, 12, 23)) is None
+
+
+def test_yes_or_no(ask):
+    assert ask("Do I have a dentist appointment today?") == "Yes, Dentist at 3 PM today."
+    assert ask("Do I have work tomorrow?") == "I don't see work on your calendar tomorrow."
+
+
+@pytest.fixture
+def brief(now):
+    a = Agenda(watch=False)
+    a.events, a.links = sorted(load_events(EVENTS, now), key=lambda e: e["start"]), ["x"]
+    a.loaded.set()
+    return lambda said, hour: a.brief(said.lower(), lambda day: f"<{day}>", "Uyi", now.replace(hour=hour))
+
+
+def test_morning_brief(brief):
+    assert brief("Good morning.", 8) == ("Good morning, Uyi. It's Wednesday, December 23. <weather today> "
+                                         "You have 3 things today: Breakfast at 9 AM, Dentist at 3 PM and gym at 6 PM.")
+
+
+def test_brief_late_at_night_is_about_tomorrow(brief):
+    assert brief("Give me my morning brief", 23) == ("Hey, Uyi. Here's tomorrow, Thursday, December 24. <weather tomorrow> "
+                                                     "You have 1 thing tomorrow: Mom's birthday all day.")
+
+
+@pytest.mark.parametrize("said", ["Morning, Symphony", "Brief me", "What's my morning brief?", "Can you give me a rundown of my day?",
+                                  "Daily briefing please", "Good evening", "Catch me up", "Give me my daily brief for tomorrow"])
+def test_ways_to_ask_for_a_brief(brief, said):
+    assert brief(said, 9)
+
+
+@pytest.mark.parametrize("said", ["Good morning to you too my friend", "What is a brief?", "Good night", "Write a brief about dogs"])
+def test_not_a_brief(brief, said):
+    assert brief(said, 9) is None
+
+
+def test_brief_without_a_calendar_and_your_own_routine(skills):
+    assert "WEATHER" in skills.handle("Good morning.") and agenda.NOT_CONNECTED in skills.handle("Good morning.")
+    skills.handle("When I say good morning, open Discord.")
+    assert "WEATHER" not in skills.handle("Good morning.")

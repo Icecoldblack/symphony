@@ -25,6 +25,7 @@ not work on a Mac. New to WSL? The [setup guide](#setup) starts from zero.
 | "Pause the music", "Set the volume to 40" | Controls sound and media |
 | "Set a 10 minute timer" | Chimes and tells you when it is done |
 | "Do I need a jacket?" | Checks the forecast |
+| "Good morning" or "Give me my brief" | Tells you the date, the weather and what is on your calendar |
 | "What do I have tomorrow?", "Am I free Friday at 3?" | Checks your Google Calendar |
 | "Remind me to pick up the dog on Thursday at 5" | Adds it to your Google Calendar |
 | "Open Discord, set the volume to 40 and play Drake" | Does all three |
@@ -243,6 +244,7 @@ Once it is [connected](#step-4-connect-google-calendar-optional), you can ask ab
 * "Am I free Friday at 3?"
 * "What's my next meeting?"
 * "When is my exam?"
+* "Good morning" or "Give me my brief" for the date, the weather and your day. After 8 PM it covers tomorrow.
 
 And add to it, in whatever words come out:
 

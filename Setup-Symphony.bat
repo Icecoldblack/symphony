@@ -135,6 +135,7 @@ sys.path.insert(0, str(Path(__file__).parent))  # find our own files even in Pyt
 import httpx
 
 from memory import DAYS, words
+from phrases import HER_NAME
 from settings import HOME
 
 SAVED = HOME / "calendar.json"
@@ -150,7 +151,20 @@ ASK = re.compile(
     r"(?P<free>am i (?:free|busy|available))|(?:check|read|tell me|show me|look at|give me) my (?:calendar|schedule|agenda))\b(?P<rest>.*)$")
 FILLER = re.compile(r"\b(?:to do|going on|planned|scheduled|coming up|happening|look(?:ing)? like|like|look|on my (?:calendar|schedule|agenda)|for|on|at all|there|the|rest of|please|now)\b")
 NEXT = re.compile(r"(?:(?:what|when)(?:'s| is)|what time is) (?:my )?next(?: (?:event|meeting|class|appointment|thing|one))?(?: on my (?:calendar|schedule|agenda))?|what(?:'s| is) coming up(?: next)?|what do i have next")
-FIND = re.compile(r"(?:when|what time|what day)(?:'s| is| are| do i have) (?:my |the |our )?(?:next )?(.+)")
+# For everything else: words that only frame the question. If nothing is left after removing them and
+# the day, the question is just "what is on my calendar".
+FRAME = re.compile(r"\b(?:what's|what're|whats|what|is|are|be|do|does|did|i've|i'm|i|am|got|have|has|gotta|my|me|any|anything|something|everything|all|stuff|things?|events?|"
+                   r"meetings?|appointments?|class(?:es)?|plans?|planned|scheduled?|tell|can|could|will|would|you|please|read|check|look|looks|looking|see|show|give|get|run|walk|"
+                   r"through|over|at|google|calendar|calender|agenda|day|week|to|for|on|in|of|and|the|a|going|coming|up|happening|like|how's|how|about|with|out|there|so|hey|just|"
+                   r"busy|free|doing|supposed|need|today's|tomorrow's|list|rundown|lined|left|else|know|let|want|wanna|quick|quickly|by|now)\b")
+MINE = re.compile(r"\b(?:my|the|our) (?:google |school |work |personal )?(?:calendar|calender|schedule|agenda)\b|\bwhat(?:'s| is) on (?:google )?calendar\b")
+CHANGE = re.compile(r"(?:open|launch|pull up|go to|add|put|create|make|set|schedule|book|mark|delete|remove|cancel|move|change|reschedule|connect|clear|share|sync|how (?:do|can|to|would|did))\b")
+HAS = re.compile(r"(?:do i|don't i|will i) have (?:a |an |any |my |the )?(.+)|(?:is|are) (?:there|my) (?:a |an |any )?(.+)")
+BRIEF = re.compile(r"(?:(?:good )?morning|good (?:afternoon|evening)|(?:brief|update|catch) me(?: up)?|(?:(?:give|read|tell) me |what(?:'s| is) |start |do |run |play |i want |can i (?:get|have) )?(?:my |the |a )?"
+                   r"(?:quick )?(?:(?:morning|daily|day|evening|nightly|today's|tomorrow's) )?(?:brief|briefing|rundown|run down|debrief|summary)(?: of (?:my|the) day)?)"
+                   r"(?:[ ,]+(?:for|on) (?:my day|the day|today|tomorrow|me))?(?:[ ,]+please)?")
+
+FIND = re.compile(r"(?:when|what time|what day)(?:'s| is| are| do i have) (?!it\b)(?:my |the |our )?(?:next )?(.+)")
 
 
 def spoken_time(t):
@@ -281,8 +295,12 @@ class Agenda:
         """Return what is being asked as a tuple, or None if it isn't about the calendar."""
         today = today or dt.date.today()
         s = s.replace("\u2019", "'").strip(" .?!")
-        if NEXT.fullmatch(s):
+        s = re.sub(r"^(?:(?:can|could|will|would) you |please |hey |so |and |okay |ok |just )+(?!see\b|read\b|look\b|check\b|access\b)", "", s)
+        if NEXT.fullmatch(s) or s in ("what's next", "what is next", "what's next for me"):
             return ("next",)
+        return self._strict(s, today) or self._loose(s, today)
+
+    def _strict(self, s, today):
         m = ASK.fullmatch(s)
         if m:
             at, rest = self._clock(m.group("rest"))
@@ -298,8 +316,30 @@ class Agenda:
             first, last, name = when[:3] if when else (today, today, "today")
             return ("days", first, last, name, at, bool(m.group("free")))
         m = FIND.fullmatch(s)
-        if m and words(m.group(1)):
+        if m and words(m.group(1)) and not MINE.search(s):
             return ("find", m.group(1))
+        return None
+
+    def _loose(self, s, today):
+        """Catch the many other ways to ask, like "can you read my calendar and tell me what I got tomorrow"."""
+        if CHANGE.match(s):
+            return None
+        at, rest = self._clock(s)
+        when = self._when(rest, today)
+        first, last, name = when[:3] if when else (today, today, "today")
+        if MINE.search(s):
+            return ("days", first, last, name, at, False)
+        if not when and (m := re.search(r"\bmy (day|week)\b", s)) and not re.sub(r"[ ,.?!]+", "", FRAME.sub("", rest)):
+            return ("days", *self._when("week" if m.group(1) == "week" else "today", today)[:3], at, False)
+        if not when:
+            return None
+        about_me = re.search(r"\b(?:i|i've|i'm|my|me|plans?|agenda|schedule|is there|are there|any (?:events?|meetings?|appointments?|class(?:es)?))\b", s)
+        if about_me and not re.sub(r"[ ,.?!]+", "", FRAME.sub("", when[3])):
+            return ("days", first, last, name, at, False)
+        m = HAS.fullmatch(" ".join(when[3].split()).strip(" ,"))
+        topic = m and re.sub(r" (?:on|for|at|in)$", "", m.group(1) or m.group(2))
+        if topic and words(topic) and len(topic.split()) <= 4 and not re.search(r"\b(?:to|time|enough|money)\b", topic):
+            return ("has", topic, first, last, name)
         return None
 
     # ---- answering ----
@@ -308,9 +348,9 @@ class Agenda:
         if not asked:
             return None
         if not self.links:
-            return None if asked[0] == "find" else NOT_CONNECTED
+            return None if asked[0] in ("find", "has") else NOT_CONNECTED
         if not self.loaded.wait(8):
-            return None if asked[0] == "find" else "I couldn't reach your calendar. Check your internet and try again."
+            return None if asked[0] in ("find", "has") else "I couldn't reach your calendar. Check your internet and try again."
         return self.answer(asked, dt.datetime.now().astimezone())
 
     def answer(self, asked, now):
@@ -322,7 +362,36 @@ class Agenda:
             want = words(asked[1])
             hits = [e for e in coming if want <= words(e["title"])]
             return first_up(self._full(hits[0], now)) + "." if hits else None
+        if asked[0] == "has":
+            _, topic, first, last, name = asked
+            begin, stop = (dt.datetime.combine(d, dt.time()).astimezone() for d in (first, last + dt.timedelta(1)))
+            hits = [e for e in self.events if words(topic) & words(e["title"]) and e["start"] < stop and e["end"] > begin]
+            return f"Yes, {join([self._short(e) for e in hits[:4]])} {name}." if hits else f"I don't see {topic} on your calendar {name}."
         return self._days(asked, coming, now)
+
+    # ---- the brief ----
+    def brief(self, s, weather, name="", now=None):
+        """"Good morning" gets the date, the weather and the day ahead. Late at night it looks at tomorrow."""
+        s = re.sub(r"[.?!,]+", "", s.replace("\u2019", "'")).strip()
+        s = re.sub(rf"^(?:can you |could you |please |hey )+| {HER_NAME}$", "", s)
+        if not BRIEF.fullmatch(s) or re.match(r"what(?:'s| is) a ", s):
+            return None
+        now = now or dt.datetime.now().astimezone()
+        later = "tomorrow" in s or (now.hour >= 20 and "today" not in s)
+        hello = "Good morning" if now.hour < 12 else "Good afternoon" if now.hour < 17 else "Hey"
+        day = now.date() + dt.timedelta(later)
+        parts = [f"{hello}{', ' + name if name else ''}. " + (f"Here's tomorrow, {day.strftime('%A, %B %-d')}." if later else f"It's {day.strftime('%A, %B %-d')}."),
+                 weather("weather tomorrow" if later else "weather today")]
+        if not self.links:
+            parts.append(NOT_CONNECTED)
+        elif not self.loaded.wait(8):
+            parts.append("I couldn't reach your calendar.")
+        else:
+            parts.append(self.answer(("days", day, day, "tomorrow" if later else "today", None, False), now))
+            following = self.answer(("next",), now)
+            if "Nothing on your calendar" in parts[-1] and following.startswith("Next up"):
+                parts.append(following)
+        return " ".join(parts)
 
     def _days(self, asked, coming, now):
         _, first, last, name, at, free = asked
@@ -339,7 +408,8 @@ class Agenda:
         shown, more = found[:6], len(found) - 6
         extra = f" Plus {more} more." if more > 0 else ""
         count = f"{len(found)} thing{'s' if len(found) > 1 else ''}"
-        opening = f"You have {count} {'left today' if name == 'today' else name}: "
+        some_done = name == "today" and any(begin <= e["start"] and e["end"] <= now for e in self.events)
+        opening = f"You have {count} {'left today' if some_done else name}: "
         if first == last:
             return opening + join([self._short(e) for e in shown]) + "." + extra
         days = {}
@@ -1617,7 +1687,7 @@ class Skills:
         s = self._tidy(said)
         taken = lambda name: phrases.is_goodbye(name) or phrases.is_shutdown(name) or self._understands(name)
         return self._about_her(s) or self.routines.edit(s, self._understands, taken) or self.memory.handle(s, said) \
-            or self.planner.handle(self._tidy(said, lower=False)) or self._routine(s) or self._several(s) or self._one(s) \
+            or self.planner.handle(self._tidy(said, lower=False)) or self._routine(s) or self.agenda.brief(s, self.weather, phrases.OWNER) or self._several(s) or self._one(s) \
             or self.planner.missed(s)
 
     def _one(self, said):
