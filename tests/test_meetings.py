@@ -16,6 +16,8 @@ import pytest
 import meetings
 from meetings import Meetings
 
+REAL_FOLDER = Meetings.folder  # the other tests use a pretend one
+
 SAID = {1000: "I think we should move the event to January.", 2000: "That works for me and the venue is free.",
         3000: "I will call the venue tomorrow.", 4000: "Can you hear me okay?", 5000: "Hey Symphony."}
 LOUD = {text: loud for loud, text in SAID.items()}
@@ -340,3 +342,14 @@ def test_the_chat_ends_when_a_recording_starts(world, skills, monkeypatch):
     assert symphony.chat(None, 0, Ears("Record this meeting."), None, spoken, skills.popup, skills)
     assert next(heard) == b"b"  # she never listened for a second request
     assert spoken.said == ["Recording this. Make sure everyone knows. Click the red dot to stop."]
+
+
+def test_notes_go_in_downloads(monkeypatch):
+    asked = []
+
+    def run(command, **options):
+        asked.append(command[-1])
+        out = "C:\\Users\\Zoë\\Downloads\r\n".encode() if "powershell" in command[0] else "/mnt/c/Users/Zoë/Downloads\n"
+        return types.SimpleNamespace(stdout=out)
+    monkeypatch.setattr(meetings.subprocess, "run", run)
+    assert str(REAL_FOLDER()) == "/mnt/c/Users/Zoë/Downloads/Symphony Notes" and "Downloads" in asked[0] and asked[1] == "C:\\Users\\Zoë\\Downloads"

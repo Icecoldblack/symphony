@@ -3,7 +3,7 @@
 Sound comes from two places: the microphone (you and the room) and what the laptop is playing (the
 people on a call). It is turned into text in pieces while the meeting is still going, so the sound
 only ever sits in memory for about a minute and is never saved. The notes go in the "Symphony Notes"
-folder in your Documents.
+folder in your Downloads, which usually isn't uploaded to a cloud the way Documents can be.
 """
 import datetime as dt
 import json
@@ -163,7 +163,7 @@ class Meetings:
             folder.mkdir(exist_ok=True)
         except (OSError, subprocess.SubprocessError) as e:
             print(f"  (notes folder: {type(e).__name__}: {e})", flush=True)
-            return "I couldn't get to your Documents folder, so I didn't start."
+            return "I couldn't get to your Downloads folder, so I didn't start."
         now = dt.datetime.now().astimezone()
         title = (title or self._from_calendar(now) or "Meeting").strip()
         title = " ".join(re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", title).split())[:60].strip(" .") or "Meeting"
@@ -440,10 +440,11 @@ class Meetings:
 
     @staticmethod
     def folder():
-        """The Symphony Notes folder inside this person's Documents, as a Linux path."""
-        ask = "[Console]::OutputEncoding = [Text.UTF8Encoding]::new(); [Environment]::GetFolderPath('MyDocuments')"
-        documents = subprocess.run([POWERSHELL, "-NoProfile", "-Command", ask], capture_output=True, timeout=30, cwd="/mnt/c", check=True).stdout.decode().strip()
-        return Path(subprocess.run(["wslpath", "-u", documents], capture_output=True, text=True, timeout=10, check=True).stdout.strip()) / FOLDER
+        """The Symphony Notes folder inside this person's Downloads, as a Linux path."""
+        ask = ("[Console]::OutputEncoding = [Text.UTF8Encoding]::new(); $d = (New-Object -ComObject Shell.Application).Namespace('shell:Downloads'); "
+               "if ($d) { $d.Self.Path } else { Join-Path $env:USERPROFILE 'Downloads' }")
+        downloads = subprocess.run([POWERSHELL, "-NoProfile", "-Command", ask], capture_output=True, timeout=30, cwd="/mnt/c", check=True).stdout.decode().strip()
+        return Path(subprocess.run(["wslpath", "-u", downloads], capture_output=True, text=True, timeout=10, check=True).stdout.strip()) / FOLDER
 
     def _latest(self):
         notes = sorted(self.folder().glob("*.md"), key=lambda p: p.stat().st_mtime)
@@ -488,4 +489,4 @@ if __name__ == "__main__":  # setup uses this to say where notes will go
         if "onedrive" in place.lower():
             print("  Heads up: that folder syncs to OneDrive, so your notes would be uploaded there too.")
     except (OSError, subprocess.SubprocessError):
-        print("  Meeting notes: I couldn't find your Documents folder.")
+        print("  Meeting notes: I couldn't find your Downloads folder.")

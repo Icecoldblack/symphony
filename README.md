@@ -271,12 +271,12 @@ what is on your calendar. She hears your microphone and what the laptop is playi
 * The island shrinks to a red dot and a timer the whole time. If she can't show the dot, she won't record.
 * She stays quiet in the background and answers nothing else until it is over. Timers show up without a sound.
 * Click the red dot, or say "Hey Symphony, stop recording", to end it. She also stops after 20 minutes without talking, or after 4 hours.
-* The notes go in **Documents, Symphony Notes**: a summary and to dos on top, then the transcript with times.
+* The notes go in **Downloads, Symphony Notes**: a summary and to dos on top, then the transcript with times.
 * Then say "open my meeting notes" or "what was my last meeting about".
 * "Delete the recording" stops it and throws the notes away.
 
 The sound is turned into text in pieces while you talk and is never saved. Everything happens on the laptop, so nothing is
-uploaded, unless your Documents folder syncs to a cloud. The summary comes from a small model and can take several
+uploaded, unless your Downloads folder syncs to a cloud. The summary comes from a small model and can take several
 minutes after a long meeting. Words, names and who said what can be wrong, so check anything important.
 
 **Tell everyone before you record.** Many places require it, and schools and jobs can have their own rules.
