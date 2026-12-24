@@ -234,6 +234,11 @@ tests/       run with: python -m pytest tests
 
 The tests need `numpy`, `httpx`, `pyopen-wakeword` and `pytest`, and run on Linux or WSL. They use a pretend Spotify and a pretend Windows.
 
+## Contributing
+
+Pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to run the tests, what I look for, and has a
+list of ideas to work on.
+
 ## Credits
 
 Symphony stands on a lot of open source work, mainly [OpenJarvis](https://github.com/open-jarvis/OpenJarvis),
