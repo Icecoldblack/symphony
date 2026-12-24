@@ -87,7 +87,7 @@ echo "  2 = connect Spotify"
 echo "  3 = both"
 echo "  4 = test my microphone and speakers"
 echo "  5 = change my name or city"
-echo "  6 = connect Google Calendar"
+echo "  6 = connect Google Calendar, to read it and add reminders"
 echo "Type a number and press Enter, or just press Enter to skip:"
 read -r PICK || PICK=""
 case "$PICK" in *6*) "$PY" -u "$S/agenda.py" || echo "Your calendar is not connected yet. Run this again to retry." ;; esac

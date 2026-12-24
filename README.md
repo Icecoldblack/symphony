@@ -23,6 +23,7 @@ not work on a Mac. New to WSL? The [setup guide](#setup) starts from zero.
 | "Set a 10 minute timer" | Chimes and tells you when it is done |
 | "Do I need a jacket?" | Checks the forecast |
 | "What do I have tomorrow?", "Am I free Friday at 3?" | Checks your Google Calendar |
+| "Remind me to pick up the dog on Thursday at 5" | Adds it to your Google Calendar |
 | "Open Discord, set the volume to 40 and play Drake" | Does all three |
 | "Work mode" | Runs a routine, and you can make your own by voice |
 | "Remember my exam is on the 14th" | Keeps it, so you can ask about it weeks later |
@@ -162,7 +163,9 @@ She starts when setup is done. Give her about a minute, then say "Hey Symphony".
 
 ### Step 4: Connect Google Calendar (optional)
 
-She uses your calendar's private link, which only lets her read it. There is no password to give her.
+There are two parts, and neither one needs your password. You can do just the first.
+
+**So she can read it:** your calendar's private link, which only allows reading.
 
 1. Run `Setup-Symphony.bat` and type 6. Your browser opens Google Calendar's settings.
 2. On the left, under **Settings for my calendars**, click your calendar.
@@ -170,6 +173,20 @@ She uses your calendar's private link, which only lets her read it. There is no 
 
 Anyone who has that link can read your calendar, so treat it like a password. If it ever leaks, press **Reset** next to it
 in the same place. Some schools and jobs turn this link off. New events can take a few minutes to show up.
+
+**So she can add things:** answer `y` when setup asks. It copies a [small script](app/calendar_script.gs) for you and walks
+you through putting it in your own Google account at [script.google.com](https://script.google.com). The script can add events and
+remove ones it added, and nothing else. If you skip this, she opens Google Calendar with everything filled in and you
+press Save.
+
+Things to say:
+
+* "Remind me to call mom tomorrow at 5" (with no time, reminders go off at 9 AM)
+* "Add gym to my calendar on Friday at 6 PM"
+* "Undo that", within two minutes, takes it back off
+* "Remind me in 20 minutes to check the oven" is spoken by her instead, so she has to be on
+
+She can't make repeating events yet. To turn this off, delete the script in your Google account.
 
 ### Step 5: Start her with Windows (optional)
 
@@ -228,7 +245,7 @@ For memory, say "remember that my locker is 212", "what do you remember", "forge
 * Recordings are never saved. What you say is turned into text on the laptop and written to `log.txt` there.
   The log is replaced each time she starts.
 * Your name, city, voiceprint, routines, Spotify sign in and what you ask her to remember stay in `~/.symphony` and are ignored by git.
-* Your calendar link stays in `~/.symphony` too. Event names are never sent to a web search or given to the language
+* Your calendar links stay in `~/.symphony` too. Event names are never sent to a web search or given to the language
   model, since anyone can write anything in an invite.
 * These things do go online: reading your calendar from Google, web searches, song and video searches, and the place you ask the weather for.
 
@@ -237,7 +254,7 @@ For memory, say "remember that my locker is 212", "what do you remember", "forge
 * The language model is small and runs without a graphics card, so answers to open questions can take 10 seconds
   or more. It can be wrong, and it is weak at hard math and long tasks.
 * She checks your voice only on "Hey Symphony", not on what comes after it.
-* She can read your calendar but not change it, and she cannot see your files or email.
+* She can add to your calendar but not edit or delete things you made, and she cannot see your files or email.
 
 ## Project layout
 

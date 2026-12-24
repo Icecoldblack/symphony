@@ -109,7 +109,7 @@ def test_connecting(monkeypatch, tmp_path, capsys, now):
     monkeypatch.setattr("skills.open_url", lambda url: None)
     monkeypatch.setattr(agenda.httpx, "get", lambda url, **k: agenda.httpx.Response(200, text=EVENTS, request=agenda.httpx.Request("GET", url)))
     link = "https://calendar.google.com/calendar/ical/me%40gmail.com/private-abc/basic.ics"
-    monkeypatch.setattr("sys.stdin", io.StringIO(f"https://calendar.google.com/calendar/u/0/r\n{link}\n\n"))
+    monkeypatch.setattr("sys.stdin", io.StringIO(f"https://calendar.google.com/calendar/u/0/r\n{link}\n\n\n"))
     assert agenda.connect() == 0
     assert json.loads((tmp_path / "calendar.json").read_text()) == {"links": [link]}
     assert oct(os.stat(tmp_path / "calendar.json").st_mode)[-3:] == "600"

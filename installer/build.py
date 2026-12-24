@@ -34,7 +34,7 @@ def main(folder=None):
     pick_linux = read("installer/pick_linux.bat.part").rstrip()
 
     files = [pack_text(f"app/{p.name}", f"$S/{p.name}") for p in sorted((ROOT / "app").glob("*.py"))]
-    files.append(pack_text("app/run.sh", "$S/run.sh"))
+    files += [pack_text(f"app/{n}", f"$S/{n}") for n in ("run.sh", "calendar_script.gs")]
     files += [pack_text(f"windows/{n}", f"$APPDIR/{n}") for n in ("popup.ps1", "popup_basic.ps1")]
 
     # The wake word model is not text, so it is stored as base64

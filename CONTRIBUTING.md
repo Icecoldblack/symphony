@@ -55,16 +55,16 @@ to that file with `git checkout Setup-Symphony.bat` before you commit.
 | What she can do | `app/skills.py` |
 | Her personality and fixed lines | `app/phrases.py` |
 | Routines and memory | `app/routines.py`, `app/memory.py` |
-| Google Calendar | `app/agenda.py` |
+| Google Calendar | `app/agenda.py`, `app/planner.py` |
 | Hearing and voice | `app/wakeword.py`, `app/voiceid.py`, `app/speech.py` |
 | The popup | `windows/popup.ps1` |
 | The setup | `installer/` |
 
 ## Ideas to work on
 
-* Reminders she brings up by herself
 * Letting you interrupt her while she talks
 * A heads up before something on your calendar starts
+* Reminders that repeat, like every Monday
 * Understanding commands that are worded in unusual ways, without slowing her down
 * Celsius for the weather
 * Wake word tests with real voices, since mine were computer voices

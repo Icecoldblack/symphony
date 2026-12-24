@@ -117,7 +117,7 @@ echo "[4/5] Installing Symphony."
 cat > "$S/agenda.py" <<'FILE_END'
 """Reads Google Calendar through its private iCal link, so she can say what is coming up.
 
-The link only allows reading, so she can never change or delete anything. It is a secret, like a
+The link only allows reading. Adding things is separate, in planner.py. The link is a secret, like a
 password, and is kept in ~/.symphony/calendar.json. Event names are only spoken and shown. They are
 never given to the language model, because anyone can put any text in an invite.
 """
@@ -174,6 +174,14 @@ def first_up(text):
     return text[:1].upper() + text[1:]
 
 
+def read_saved():
+    """What setup saved: {"links": [private iCal links], "add": {"url", "secret"} for adding things}."""
+    try:
+        return json.loads(SAVED.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
 def load_events(text, now):
     """Turn a calendar file into a sorted list, with every repeat of a repeating event spelled out."""
     import icalendar
@@ -194,11 +202,8 @@ def load_events(text, now):
 
 class Agenda:
     def __init__(self, watch=True):
-        self.events, self.loaded, self.links = [], threading.Event(), []
-        try:
-            self.links = json.loads(SAVED.read_text())["links"]
-        except (OSError, ValueError, KeyError):
-            pass
+        self.events, self.loaded, self.links = [], threading.Event(), read_saved().get("links", [])
+        self.just_added = []  # Google can take a while to put new events in the private link
         if self.links and watch:
             threading.Thread(target=self._watch, daemon=True).start()
 
@@ -218,9 +223,23 @@ class Agenda:
         except Exception as e:
             print(f"  (could not read the calendar: {type(e).__name__})", flush=True)  # the full error would show the secret link
             return False
-        self.events = sorted(found, key=lambda e: (e["start"], not e["all_day"]))
-        self.loaded.set()
+        self.just_added = [e for e in self.just_added if time.time() - e["added"] < 3600]
+        self._keep(found + [e for e in self.just_added if not any((f["title"], f["start"]) == (e["title"], e["start"]) for f in found)])
         return True
+
+    def _keep(self, events):
+        self.events = sorted(events, key=lambda e: (e["start"], not e["all_day"]))
+        self.loaded.set()
+
+    def remember(self, event):
+        """She just added this, so know about it right away."""
+        if self.links:
+            self.just_added.append({**event, "added": time.time()})
+            self._keep(self.events + self.just_added[-1:])
+
+    def forget(self, title):
+        self.just_added = [e for e in self.just_added if e["title"] != title]
+        self.events = [e for e in self.events if not (e["title"] == title and "added" in e)]
 
     # ---- understanding the question ----
     @staticmethod
@@ -343,8 +362,10 @@ class Agenda:
 def connect():
     """Setup asks for the private link here. It is typed by the person and stays on this computer."""
     from skills import open_url
-    old = Agenda(watch=False).links
-    print("\nConnect Google Calendar. She will only be able to read it, never change it.")
+    from planner import connect_adding
+    saved = read_saved()
+    old = saved.get("links", [])
+    print("\nConnect Google Calendar. First, let her read it.")
     print("\nYour browser is opening Google Calendar's settings. There:")
     print("  1. On the left, under 'Settings for my calendars', click your calendar.")
     print("  2. Scroll down to 'Secret address in iCal format' and click the copy button.")
@@ -354,14 +375,15 @@ def connect():
     links = []
     while True:
         extra = " another calendar, or just press Enter to finish" if links else " it here and press Enter" + (
-            " (or just Enter to keep the one you have, or type off to disconnect)" if old else "")
+            " (or just Enter to keep the one you have, or type off to disconnect everything)" if old else "")
         print(f"\nPaste{extra}:", flush=True)
         link = sys.stdin.readline().strip().strip("<>\"'")
         if not link:
             break
-        if link.lower() == "off" and old:
+        if link.lower() == "off" and saved:
             SAVED.unlink(missing_ok=True)
-            print("Disconnected. The link is deleted from this computer.")
+            print("Disconnected, and the links are deleted from this computer. If you let her add things, also remove the")
+            print("script at https://script.google.com")
             return 0
         link = re.sub(r"^webcal:", "https:", link)
         if not re.fullmatch(r"https://\S+\.ics(\?\S*)?", link):
@@ -374,13 +396,19 @@ def connect():
             continue
         links.append(link)
         print(f"Connected. I found {len(trial.events)} events in the next {AHEAD} days.")
-    if not links:
+    new = {"links": links or old}
+    print("\nShould she also be able to add things, like: remind me to pick up the dog on Thursday?")
+    print("Type y for yes, or just press Enter to " + ("keep it how it is:" if saved.get("add") else "skip (she'll open Google Calendar and you press Save):"), flush=True)
+    add = connect_adding(saved) if sys.stdin.readline().strip().lower().startswith("y") else None
+    if add or saved.get("add"):
+        new["add"] = add or saved["add"]
+    if not links and not add:
         print("Nothing was changed.")
-        return 0 if old else 1
+        return 0 if saved else 1
     with open(os.open(SAVED, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600), "w") as f:
-        json.dump({"links": links}, f)
+        json.dump(new, f)
     os.chmod(SAVED, 0o600)
-    print("\nDone. Try: what do I have today?")
+    print("\nDone. Try: " + ("remind me to call mom tomorrow at 5" if new.get("add") else "what do I have today?"))
     return 0
 
 
@@ -778,7 +806,7 @@ SYSTEM = (
     "correct answer first, never let a joke replace it, and don't joke when they are upset or it is serious. "
     f"{'Use their name only now and then. ' if OWNER else ''}Do not overdo slang. Your words are read aloud, so answer "
     "in one to three short plain sentences with no markdown, lists, emoji or code. "
-    "You can open apps, control music, set timers, check the calendar, check weather and search the web, but only "
+    "You can open apps, control music, set timers, check the calendar, add reminders to it, check weather and search the web, but only "
     "from clear commands. If you are asked to do one of those here, the command was not "
     "understood: say so briefly and suggest a simpler wording, like 'pause the music' or 'what "
     "do I have today'. Never claim that you did something. You cannot see "
@@ -836,6 +864,262 @@ def is_goodbye(said: str) -> bool:
 
 def is_shutdown(said: str) -> bool:
     return bool(QUIT.match(said))
+FILE_END
+cat > "$S/planner.py" <<'FILE_END'
+"""Puts reminders and events in Google Calendar: "remind me to pick up the dog on Thursday".
+
+Google's private iCal link can only read, so adding goes through a small script in your own Google
+account (calendar_script.gs). Without it, she opens Google Calendar with everything filled
+in and you press Save.
+"""
+import datetime as dt
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.parse import urlencode
+
+sys.path.insert(0, str(Path(__file__).parent))  # find our own files even in Python's safe mode
+
+import httpx
+
+import agenda
+from agenda import first_up, spoken_day, spoken_time
+from memory import DAYS
+from settings import WINDOWS
+
+MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
+MONTH = r"(" + "|".join(rf"{m}|{m[:3]}\.?" for m in MONTHS) + r")"
+# How people ask. Each one captures what is left: the thing itself and when it is.
+REMINDER = re.compile(r"(?:(?:set|make|create|add|put|give me|i need) )?(?:me )?(?:a |an )?(?:new )?reminder(?: (?:on|in|to) my calendar)?(?: for me)?[ ,:]*(?:to |that |about |for )?(.+)|"
+                      r"remind me[ ,]*(?:to |that |about |of )?(.+)", re.I)
+EVENT = re.compile(r"(?:add|put|schedule|create|make) (.+?) (?:to|on|in|into) (?:my |the )?(?:google )?calendar\b(.*)|"
+                   r"(?:add|create|make|schedule|put|set up|book) (?:a |an )?(?:new )?(?:calendar )?((?:event|appointment|meeting)\b.+)", re.I)
+UNDO = re.compile(r"(?:undo|undo that|undo it|take that off(?: my calendar)?|(?:cancel|delete|remove) (?:that|it|that (?:reminder|event)|the (?:reminder|event)))", re.I)
+CLOCK = re.compile(r"\b(?:(?:at|around|by) )?(\d{1,2})(?::(\d\d))? ?([ap])\.?m\b\.?|\b(?:at|around|by) (\d{1,2})(?::(\d\d))?(?! ?(?:st|nd|rd|th|minutes?|hours?|days?|people|percent)\b)(?:\b| o'?clock)|"
+                   r"\b(?:at )?(noon|midnight)\b", re.I)
+PART_OF_DAY = {"morning": 9, "afternoon": 15, "evening": 18, "night": 20}
+
+
+def find_clock(text):
+    """Returns (time or None, the text without it)."""
+    m = CLOCK.search(text)
+    if not m:
+        return None, text
+    if m.group(6):
+        at = dt.time(12 if m.group(6).lower() == "noon" else 0)
+    else:
+        hour, minute, half = int(m.group(1) or m.group(4)), int(m.group(2) or m.group(5) or 0), (m.group(3) or "").lower()
+        if hour > 23 or minute > 59 or (half and hour > 12):
+            return None, text
+        if half:
+            hour = hour % 12 + (12 if half == "p" else 0)
+        elif 1 <= hour <= 7:
+            hour += 12  # "at 5" means the afternoon
+        at = dt.time(hour, minute)
+    return at, text[:m.start()] + " " + text[m.end():]
+
+
+def find_day(text, today):
+    """Returns (day or None, part of the day or None, the text without them)."""
+    part, day = None, None
+
+    def cut(m):
+        return text[:m.start()] + " " + text[m.end():]
+
+    m = re.search(rf"\b(?:on )?(?:(?:{'|'.join(DAYS)}),? )?(?:the )?(?:{MONTH} (?:the )?(\d{{1,2}})(?:st|nd|rd|th)?|(\d{{1,2}})(?:st|nd|rd|th)(?: of {MONTH})?|(\d{{1,2}})/(\d{{1,2}}))\b", text, re.I)
+    if m:
+        name = m.group(1) or m.group(4)
+        month = int(m.group(5)) if m.group(5) else next(i for i, x in enumerate(MONTHS, 1) if x.startswith(name.lower().strip(".")[:3])) if name else None
+        number = int(m.group(2) or m.group(3) or m.group(6))
+        try:
+            day = dt.date(today.year, month or today.month, number)
+            if day < today:  # it already went by, so they mean the next one
+                day = day.replace(year=today.year + 1) if month else (day.replace(day=1) + dt.timedelta(32)).replace(day=number)
+            text = cut(m)
+        except ValueError:
+            day = None  # there is no February 30
+    if not day:
+        m = re.search(r"\b(?:on )?(this |next )?(" + "|".join(DAYS) + r")\b(?!'s)(?: (morning|afternoon|evening|night))?", text, re.I)
+        if m:
+            ahead = (DAYS.index(m.group(2).lower()) - today.weekday()) % 7 or 7
+            if (m.group(1) or "").lower() == "next " and ahead + today.weekday() < 7:
+                ahead += 7
+            day, part, text = today + dt.timedelta(ahead), m.group(3), cut(m)
+    if not day:
+        m = re.search(r"\b(?:(today|tomorrow)(?: (morning|afternoon|evening|night))?|(tonight)|this (morning|afternoon|evening))\b", text, re.I)
+        if m:
+            day = today + dt.timedelta((m.group(1) or "").lower() == "tomorrow")
+            part, text = m.group(2) or m.group(4) or ("night" if m.group(3) else None), cut(m)
+    if day and not part:
+        m = re.search(r"\bin the (morning|afternoon|evening)\b", text, re.I)
+        if m:
+            part, text = m.group(1), cut(m)
+    return day, part and part.lower(), text
+
+
+def tidy_title(text):
+    text = " ".join(text.split()).strip(" ,.!?")
+    text = re.sub(r"^(?:event|appointment)\b(?: (?:called|named|for|to))? ?", lambda m: "appointment " if m.group(0).strip().lower() == "appointment" else "", text, flags=re.I)
+    text = re.sub(r"^(?:to|that|about|for|called|on|at)\s+|(?:\s+(?:on|at|by|for|to|and|the))+$", "", text, flags=re.I)
+    return first_up(text.strip(" ,."))
+
+
+class Planner:
+    def __init__(self, reader, open_url):
+        self.reader, self.open_url = reader, open_url
+        self.soon = []                       # (when, text) for "remind me in 20 minutes"
+        self.waiting = None                  # (time, title, is it a reminder, clock) while she asks "what day?"
+        self.last = None                     # (time, id, title) of the last thing added, for "undo that"
+        self.key = agenda.read_saved().get("add")
+
+    def due(self):
+        ready, now = [text for t, text in self.soon if t <= time.time()], time.time()
+        self.soon = [r for r in self.soon if r[0] > now]
+        return [f"Reminder: {text}." for text in ready]
+
+    # ---- understanding ----
+    def handle(self, said, now=None):
+        now = now or dt.datetime.now().astimezone()
+        s = " ".join(said.replace("\u2019", "'").split()).strip(" .!?")
+        if self.waiting and time.time() - self.waiting[0] < 60:
+            _, title, reminder, clock = self.waiting
+            self.waiting = None
+            at, rest = find_clock(s)
+            day, part, rest = find_day(rest, now.date())
+            if day and not re.sub(r"\b(on|at|in|the|for|make it|maybe|uh|um)\b|[ ,.]", "", rest, flags=re.I):
+                return self._plan(title, reminder, day, at or clock, part, now)
+        if self.last and time.time() - self.last[0] < 120 and UNDO.fullmatch(s):
+            return self._undo()
+        m = REMINDER.fullmatch(s) or EVENT.fullmatch(s)
+        if not m:
+            return None
+        reminder = m.re is REMINDER
+        text = " ".join(g for g in m.groups() if g)
+        if re.match(r"(what|who|how|why|where|which|when)\b", text, re.I):
+            return None  # "remind me what recursion is" is a question
+        if re.search(r"\b(every|each|daily|weekly)\b", text, re.I):
+            return "I can't do repeating ones yet. Tell me one day, or make it in Google Calendar."
+
+        m = re.search(r"\b(?:in|for) (\d+|an?|half an|a couple(?: of)?|[a-z]+(?:[ -][a-z]+)?) (minute|hour)s?(?: from now)?\b", text, re.I)
+        if m:
+            from skills import Skills
+            seconds = 7200 if "couple" in m.group(1).lower() and "hour" in m.group(2).lower() else Skills._seconds(m.group(0).lower())
+            if seconds:
+                title = tidy_title(text[:m.start()] + " " + text[m.end():]) or "Time's up"
+                self.soon.append((time.time() + seconds, title))
+                return f"Okay. I'll tell you in {Skills._length(seconds)}, as long as I'm on."
+        at, rest = find_clock(text)
+        day, part, rest = find_day(rest, now.date())
+        title = tidy_title(rest)
+        if not title:
+            return "What should I call it? Say it all in one go, like: remind me to call mom on Friday at 5."
+        if not day and not at:
+            if not reminder and not re.search(r"calendar", s, re.I):
+                return None
+            self.waiting = (time.time(), title, reminder, None)
+            return "Sure. What day?"
+        if not day:
+            day = now.date() + dt.timedelta(dt.datetime.combine(now.date(), at).astimezone() <= now)
+        return self._plan(title, reminder, day, at, part, now)
+
+    # ---- adding ----
+    def _plan(self, title, reminder, day, at, part, now):
+        note = ""
+        if not at and part:
+            at = dt.time(PART_OF_DAY[part])
+        elif at and part in ("evening", "night") and at.hour < 12 and at.hour >= 5:
+            at = at.replace(hour=at.hour + 12)
+        elif at and part == "morning" and at.hour >= 12:
+            at = at.replace(hour=at.hour - 12)
+        elif not at and reminder:  # a reminder has to go off at some point
+            at = dt.time(9) if day > now.date() or now.hour < 9 else (now + dt.timedelta(hours=1)).time().replace(second=0, microsecond=0)
+            note = " Say a time next time if you want a different one."
+        event = {"title": title, "all_day": not at}
+        if at:
+            start = dt.datetime.combine(day, at).astimezone()
+            if start <= now:
+                return "That time already passed. Try again with a later one."
+            event.update(start=start, end=start + dt.timedelta(minutes=15 if reminder else 60), alert=5 if reminder else 30)
+        else:
+            start = dt.datetime.combine(day, dt.time()).astimezone()
+            event.update(start=start, end=start + dt.timedelta(1), alert=None)
+        when = spoken_day(day, now.date()) + (f" at {spoken_time(at)}" if at else "")
+        if not self.key:
+            self.open_url(self._page(event))
+            return f"I opened Google Calendar with {title}, {when}. Just press Save."
+        reply = self._ask({"do": "add", "title": title, "alert": event["alert"],
+                           **({"start": start.isoformat(), "end": event["end"].isoformat()} if at else {"day": [day.year, day.month, day.day]})})
+        if not reply.get("ok"):
+            self.open_url(self._page(event))
+            return "I couldn't add it by myself, so I opened Google Calendar with it filled in. Press Save."
+        self.last = (time.time(), reply.get("id"), title)
+        self.reader.remember({k: event[k] for k in ("title", "all_day", "start", "end")})
+        return f"Added: {title}, {when}.{note}"
+
+    def _undo(self):
+        _, event_id, title = self.last
+        if not self._ask({"do": "undo", "id": event_id}).get("ok"):
+            return "I couldn't take it off. You'll have to delete it in Google Calendar."
+        self.last = None
+        self.reader.forget(title)
+        return f"Okay, {title} is off your calendar."
+
+    @staticmethod
+    def _page(event):
+        form = "%Y%m%d" if event["all_day"] else "%Y%m%dT%H%M%S"
+        return "https://calendar.google.com/calendar/render?" + urlencode({
+            "action": "TEMPLATE", "text": event["title"], "dates": f"{event['start'].strftime(form)}/{event['end'].strftime(form)}"})
+
+    def _ask(self, question):
+        """Send one request to the script in your Google account."""
+        try:
+            r = httpx.post(self.key["url"], json={**question, "secret": self.key["secret"]}, timeout=20, follow_redirects=True)
+            return r.json()
+        except Exception as e:
+            print(f"  (calendar script: {type(e).__name__})", flush=True)  # the full error would show the private address
+            return {}
+
+
+def connect_adding(saved):
+    """Setup: help the person put the script in their own Google account. Returns the new settings or None."""
+    from skills import open_url
+    secret = secrets.token_urlsafe(24)
+    script = (Path(__file__).parent / "calendar_script.gs").read_text().replace("{{SECRET}}", secret)
+    try:
+        subprocess.run([str(WINDOWS / "System32/clip.exe")], input=script.replace("\n", "\r\n").encode("ascii"), check=True)
+    except (OSError, subprocess.CalledProcessError):
+        print("I couldn't copy the script for you. Copy everything between the lines:\n" + "-" * 40 + f"\n{script}" + "-" * 40)
+    print("\nLet her add things. This puts a small script in your own Google account. It can add events and")
+    print("take back ones it added. It can't read your calendar or touch anything else on it.")
+    print("\nThe script is already copied, and your browser is opening. There:")
+    print("  1. Click in the code box, press Ctrl + A, then Ctrl + V, then Ctrl + S.")
+    print("  2. Click Deploy, New deployment. Click the gear and pick Web app.")
+    print("  3. Execute as: Me. Who has access: Anyone. Click Deploy.")
+    print("     (Anyone is fine. Without the secret inside the script, the link does nothing.)")
+    print("  4. Click Authorize access and pick your account. Google warns that it isn't verified, because")
+    print("     you just made it yourself. Click Advanced, then Go to Untitled project, then Allow.")
+    print("  5. Copy the Web app URL.", flush=True)
+    open_url("https://script.google.com/home/projects/create")
+    while True:
+        print("\nPaste the Web app URL here and press Enter (or just Enter to skip):", flush=True)
+        url = sys.stdin.readline().strip().strip("<>\"'")
+        if not url:
+            return None
+        if not re.fullmatch(r"https://script\.google\.com/(?:a/macros/[^/\s]+|macros)/s/[\w-]+/exec", url):
+            print("That isn't it. The Web app URL starts with https://script.google.com/ and ends with /exec")
+            continue
+        test = Planner.__new__(Planner)
+        test.key = {"url": url, "secret": secret}
+        hello = test._ask({"do": "hello"})
+        if hello.get("ok"):
+            print(f"Connected. New things will go in: {hello.get('calendar')}")
+            return test.key
+        print("The script didn't answer right. Check that you pasted it, saved it, and picked Anyone. Then make a New deployment and try again.")
 FILE_END
 cat > "$S/popup.py" <<'FILE_END'
 """Talks to the island window on the Windows side.
@@ -1032,6 +1316,7 @@ import httpx
 import phrases
 from agenda import Agenda
 from memory import Memory
+from planner import Planner
 from routines import Routines, split_steps
 from settings import CITY, WINDOWS
 
@@ -1096,6 +1381,7 @@ class Skills:
             self.spotify = None
         self.popup, self.apps, self.timers = popup, {}, []
         self.memory, self.routines, self.agenda = Memory(), Routines(), Agenda()
+        self.planner = Planner(self.agenda, lambda url: self._url(url))
         self.tell = None  # set by the main loop, so a routine can say something before it is finished
         threading.Thread(target=self._load_apps, daemon=True).start()
 
@@ -1156,7 +1442,7 @@ class Skills:
         now = time.time()
         done = [t for t in self.timers if t[0] <= now]
         self.timers = [t for t in self.timers if t[0] > now]
-        return [f"Time's up. Your timer for {name} is done." for _, name in done]
+        return [f"Time's up. Your timer for {name} is done." for _, name in done] + self.planner.due()
 
     @staticmethod
     def _seconds(text):
@@ -1263,18 +1549,19 @@ class Skills:
 
     # ---- deciding ----
     @staticmethod
-    def _tidy(said):
+    def _tidy(said, lower=True):
         """Drop polite words at the front: "Can you please open Spotify?" becomes "open spotify"."""
-        s = said.strip().lower().replace("\u2019", "'")
+        s = said.strip().replace("\u2019", "'")
+        s = s.lower() if lower else s
         return re.sub(rf"^(?:(?:hey|ok|okay|please|now|can you|could you|will you|i want you to|go ahead and|{phrases.HER_NAME})[ ,]+)+",
-                      "", s).strip(" .!?")
+                      "", s, flags=re.I).strip(" .!?")
 
     def handle(self, said):
         """Return what to say if this is a direct command, otherwise None."""
         s = self._tidy(said)
         taken = lambda name: phrases.is_goodbye(name) or phrases.is_shutdown(name) or self._understands(name)
         return self._about_her(s) or self.routines.edit(s, self._understands, taken) or self.memory.handle(s, said) \
-            or self._routine(s) or self._several(s) or self._one(s)
+            or self.planner.handle(self._tidy(said, lower=False)) or self._routine(s) or self._several(s) or self._one(s)
 
     def _one(self, said):
         """Do a single command.
@@ -2226,6 +2513,47 @@ if ! ollama list >/dev/null 2>&1; then
   for _ in $(seq 60); do ollama list >/dev/null 2>&1 && break; sleep 1; done
 fi
 exec "$HOME/.openjarvis/.venv/bin/python" "$HOME/.symphony/symphony.py"
+FILE_END
+cat > "$S/calendar_script.gs" <<'FILE_END'
+// Lets Symphony add things to your Google Calendar. It lives in your own Google account.
+// It can only do three things: say hello, add an event, and remove an event that it added itself.
+// It never reads your calendar or sends anything from it anywhere.
+
+const SECRET = '{{SECRET}}'; // only your laptop knows this, so nobody else can use the link
+
+function doPost(e) {
+  let ask = {};
+  try { ask = JSON.parse(e.postData.contents); } catch (err) {}
+  if (ask.secret !== SECRET) return answer({ ok: false, why: 'wrong secret' });
+  const calendar = CalendarApp.getDefaultCalendar();
+
+  if (ask.do === 'hello') return answer({ ok: true, calendar: calendar.getName() });
+
+  if (ask.do === 'add') {
+    const title = String(ask.title).slice(0, 200);
+    const event = ask.day
+      ? calendar.createAllDayEvent(title, new Date(ask.day[0], ask.day[1] - 1, ask.day[2], 12))
+      : calendar.createEvent(title, new Date(ask.start), new Date(ask.end));
+    event.setTag('symphony', 'yes');
+    if (ask.alert) {
+      event.removeAllReminders();
+      event.addPopupReminder(ask.alert); // minutes before it starts
+    }
+    return answer({ ok: true, id: event.getId() });
+  }
+
+  if (ask.do === 'undo') {
+    const event = calendar.getEventById(ask.id);
+    if (!event || event.getTag('symphony') !== 'yes') return answer({ ok: false, why: 'not mine' });
+    event.deleteEvent();
+    return answer({ ok: true });
+  }
+  return answer({ ok: false, why: 'unknown request' });
+}
+
+function answer(result) {
+  return ContentService.createTextOutput(JSON.stringify(result)).setMimeType(ContentService.MimeType.JSON);
+}
 FILE_END
 cat > "$APPDIR/popup.ps1" <<'FILE_END'
 # Symphony's island. The listener in Linux sends it one command per line.
@@ -4282,7 +4610,7 @@ echo "  2 = connect Spotify"
 echo "  3 = both"
 echo "  4 = test my microphone and speakers"
 echo "  5 = change my name or city"
-echo "  6 = connect Google Calendar"
+echo "  6 = connect Google Calendar, to read it and add reminders"
 echo "Type a number and press Enter, or just press Enter to skip:"
 read -r PICK || PICK=""
 case "$PICK" in *6*) "$PY" -u "$S/agenda.py" || echo "Your calendar is not connected yet. Run this again to retry." ;; esac

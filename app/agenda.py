@@ -1,6 +1,6 @@
 """Reads Google Calendar through its private iCal link, so she can say what is coming up.
 
-The link only allows reading, so she can never change or delete anything. It is a secret, like a
+The link only allows reading. Adding things is separate, in planner.py. The link is a secret, like a
 password, and is kept in ~/.symphony/calendar.json. Event names are only spoken and shown. They are
 never given to the language model, because anyone can put any text in an invite.
 """
@@ -57,6 +57,14 @@ def first_up(text):
     return text[:1].upper() + text[1:]
 
 
+def read_saved():
+    """What setup saved: {"links": [private iCal links], "add": {"url", "secret"} for adding things}."""
+    try:
+        return json.loads(SAVED.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
 def load_events(text, now):
     """Turn a calendar file into a sorted list, with every repeat of a repeating event spelled out."""
     import icalendar
@@ -77,11 +85,8 @@ def load_events(text, now):
 
 class Agenda:
     def __init__(self, watch=True):
-        self.events, self.loaded, self.links = [], threading.Event(), []
-        try:
-            self.links = json.loads(SAVED.read_text())["links"]
-        except (OSError, ValueError, KeyError):
-            pass
+        self.events, self.loaded, self.links = [], threading.Event(), read_saved().get("links", [])
+        self.just_added = []  # Google can take a while to put new events in the private link
         if self.links and watch:
             threading.Thread(target=self._watch, daemon=True).start()
 
@@ -101,9 +106,23 @@ class Agenda:
         except Exception as e:
             print(f"  (could not read the calendar: {type(e).__name__})", flush=True)  # the full error would show the secret link
             return False
-        self.events = sorted(found, key=lambda e: (e["start"], not e["all_day"]))
-        self.loaded.set()
+        self.just_added = [e for e in self.just_added if time.time() - e["added"] < 3600]
+        self._keep(found + [e for e in self.just_added if not any((f["title"], f["start"]) == (e["title"], e["start"]) for f in found)])
         return True
+
+    def _keep(self, events):
+        self.events = sorted(events, key=lambda e: (e["start"], not e["all_day"]))
+        self.loaded.set()
+
+    def remember(self, event):
+        """She just added this, so know about it right away."""
+        if self.links:
+            self.just_added.append({**event, "added": time.time()})
+            self._keep(self.events + self.just_added[-1:])
+
+    def forget(self, title):
+        self.just_added = [e for e in self.just_added if e["title"] != title]
+        self.events = [e for e in self.events if not (e["title"] == title and "added" in e)]
 
     # ---- understanding the question ----
     @staticmethod
@@ -226,8 +245,10 @@ class Agenda:
 def connect():
     """Setup asks for the private link here. It is typed by the person and stays on this computer."""
     from skills import open_url
-    old = Agenda(watch=False).links
-    print("\nConnect Google Calendar. She will only be able to read it, never change it.")
+    from planner import connect_adding
+    saved = read_saved()
+    old = saved.get("links", [])
+    print("\nConnect Google Calendar. First, let her read it.")
     print("\nYour browser is opening Google Calendar's settings. There:")
     print("  1. On the left, under 'Settings for my calendars', click your calendar.")
     print("  2. Scroll down to 'Secret address in iCal format' and click the copy button.")
@@ -237,14 +258,15 @@ def connect():
     links = []
     while True:
         extra = " another calendar, or just press Enter to finish" if links else " it here and press Enter" + (
-            " (or just Enter to keep the one you have, or type off to disconnect)" if old else "")
+            " (or just Enter to keep the one you have, or type off to disconnect everything)" if old else "")
         print(f"\nPaste{extra}:", flush=True)
         link = sys.stdin.readline().strip().strip("<>\"'")
         if not link:
             break
-        if link.lower() == "off" and old:
+        if link.lower() == "off" and saved:
             SAVED.unlink(missing_ok=True)
-            print("Disconnected. The link is deleted from this computer.")
+            print("Disconnected, and the links are deleted from this computer. If you let her add things, also remove the")
+            print("script at https://script.google.com")
             return 0
         link = re.sub(r"^webcal:", "https:", link)
         if not re.fullmatch(r"https://\S+\.ics(\?\S*)?", link):
@@ -257,13 +279,19 @@ def connect():
             continue
         links.append(link)
         print(f"Connected. I found {len(trial.events)} events in the next {AHEAD} days.")
-    if not links:
+    new = {"links": links or old}
+    print("\nShould she also be able to add things, like: remind me to pick up the dog on Thursday?")
+    print("Type y for yes, or just press Enter to " + ("keep it how it is:" if saved.get("add") else "skip (she'll open Google Calendar and you press Save):"), flush=True)
+    add = connect_adding(saved) if sys.stdin.readline().strip().lower().startswith("y") else None
+    if add or saved.get("add"):
+        new["add"] = add or saved["add"]
+    if not links and not add:
         print("Nothing was changed.")
-        return 0 if old else 1
+        return 0 if saved else 1
     with open(os.open(SAVED, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600), "w") as f:
-        json.dump({"links": links}, f)
+        json.dump(new, f)
     os.chmod(SAVED, 0o600)
-    print("\nDone. Try: what do I have today?")
+    print("\nDone. Try: " + ("remind me to call mom tomorrow at 5" if new.get("add") else "what do I have today?"))
     return 0
 
 

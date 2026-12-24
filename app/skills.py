@@ -20,6 +20,7 @@ import httpx
 import phrases
 from agenda import Agenda
 from memory import Memory
+from planner import Planner
 from routines import Routines, split_steps
 from settings import CITY, WINDOWS
 
@@ -84,6 +85,7 @@ class Skills:
             self.spotify = None
         self.popup, self.apps, self.timers = popup, {}, []
         self.memory, self.routines, self.agenda = Memory(), Routines(), Agenda()
+        self.planner = Planner(self.agenda, lambda url: self._url(url))
         self.tell = None  # set by the main loop, so a routine can say something before it is finished
         threading.Thread(target=self._load_apps, daemon=True).start()
 
@@ -144,7 +146,7 @@ class Skills:
         now = time.time()
         done = [t for t in self.timers if t[0] <= now]
         self.timers = [t for t in self.timers if t[0] > now]
-        return [f"Time's up. Your timer for {name} is done." for _, name in done]
+        return [f"Time's up. Your timer for {name} is done." for _, name in done] + self.planner.due()
 
     @staticmethod
     def _seconds(text):
@@ -251,18 +253,19 @@ class Skills:
 
     # ---- deciding ----
     @staticmethod
-    def _tidy(said):
+    def _tidy(said, lower=True):
         """Drop polite words at the front: "Can you please open Spotify?" becomes "open spotify"."""
-        s = said.strip().lower().replace("\u2019", "'")
+        s = said.strip().replace("\u2019", "'")
+        s = s.lower() if lower else s
         return re.sub(rf"^(?:(?:hey|ok|okay|please|now|can you|could you|will you|i want you to|go ahead and|{phrases.HER_NAME})[ ,]+)+",
-                      "", s).strip(" .!?")
+                      "", s, flags=re.I).strip(" .!?")
 
     def handle(self, said):
         """Return what to say if this is a direct command, otherwise None."""
         s = self._tidy(said)
         taken = lambda name: phrases.is_goodbye(name) or phrases.is_shutdown(name) or self._understands(name)
         return self._about_her(s) or self.routines.edit(s, self._understands, taken) or self.memory.handle(s, said) \
-            or self._routine(s) or self._several(s) or self._one(s)
+            or self.planner.handle(self._tidy(said, lower=False)) or self._routine(s) or self._several(s) or self._one(s)
 
     def _one(self, said):
         """Do a single command.
