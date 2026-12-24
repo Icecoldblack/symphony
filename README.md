@@ -1,8 +1,8 @@
 # Symphony
 
-![An animated desktop. After "Hey Symphony" the island drops down. "Work mode" opens an editor and a browser, sets the volume and starts music. She then remembers a locker number and says it back.](docs/demo.gif)
+![An animated desktop. After "Hey Symphony" the island drops down. "Work mode" opens an editor and a browser, sets the volume and starts music. "Remind me to pick up the dog on Friday at 5" puts an event in Google Calendar, and "What do I have on Friday?" reads the day back.](docs/demo.gif)
 
-*The white bubbles are what I say. This is an animation, not a screen recording: the island is drawn by its real code, and the desktop around it is illustrated.*
+*The white bubbles are what I say. This is an animation, not a screen recording: the island is drawn by its real code, and the desktop, calendar and events around it are illustrated.*
 
 A voice assistant for Windows that runs on my own laptop. I say "Hey Symphony", she checks that it is
 my voice, and a small black island drops down at the top of the screen to answer.
