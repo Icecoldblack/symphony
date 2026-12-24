@@ -1,5 +1,9 @@
 # Symphony
 
+![Symphony's island dropping down after "Hey Symphony", then answering "Work mode", "Remember my locker is 212", "Who made you?" and "See ya"](docs/demo.gif)
+
+*The words in quotes are what I say. This is an animation made with the popup's real drawing code, not a screen recording.*
+
 A voice assistant for Windows that runs on my own laptop. I say "Hey Symphony", she checks that it is
 my voice, and a small black island drops down at the top of the screen to answer.
 
@@ -8,10 +12,6 @@ and her voice all run on the laptop's CPU, with no graphics card needed.
 
 **Works on Windows 10 and 11 through WSL**, which is Microsoft's free way to run Linux inside Windows. It does
 not work on a Mac. New to WSL? The [setup guide](#setup) starts from zero.
-
-![The island in four states: greeting, thinking, answering, and a longer answer](docs/island.png)
-
-*Rendered from the popup's real drawing code.*
 
 ## What she can do
 
@@ -59,6 +59,8 @@ Everything except the island runs in Linux through [WSL](https://learn.microsoft
   are spoken one sentence at a time while the rest is still being written.
 * **The island.** It is a WPF window written in C# inside a PowerShell script, so nothing has to be
   compiled or installed on Windows. If it cannot run, a simpler popup takes over.
+
+![The island in four states: greeting, thinking, answering, and a longer answer](docs/island.png)
 
 <details>
 <summary>The commands the listener sends to the island</summary>

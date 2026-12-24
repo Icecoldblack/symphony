@@ -3,3 +3,4 @@
 *.png binary
 # This file mixes Windows and Linux line endings on purpose, so git must not touch it
 Setup-Symphony.bat -text
+*.gif binary
