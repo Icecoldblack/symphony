@@ -10,6 +10,9 @@ my voice, and a small black island drops down at the top of the screen to answer
 The AI is free to use, with no subscription and no API key. The language model, speech to text, voice ID
 and her voice all run on the laptop's CPU, with no graphics card needed.
 
+She can also read your Google Calendar and add to it, so "remind me to pick up the dog on Thursday at 5" ends up on
+your phone.
+
 **Works on Windows 10 and 11 through WSL**, which is Microsoft's free way to run Linux inside Windows. It does
 not work on a Mac. New to WSL? The [setup guide](#setup) starts from zero.
 
@@ -179,14 +182,9 @@ you through putting it in your own Google account at [script.google.com](https:/
 remove ones it added, and nothing else. If you skip this, she opens Google Calendar with everything filled in and you
 press Save.
 
-Things to say:
-
-* "Remind me to call mom tomorrow at 5" (with no time, reminders go off at 9 AM)
-* "Add gym to my calendar on Friday at 6 PM"
-* "Undo that", within two minutes, takes it back off
-* "Remind me in 20 minutes to check the oven" is spoken by her instead, so she has to be on
-
-She can't make repeating events yet. To turn this off, delete the script in your Google account.
+Google will warn you that the script isn't verified, because you just made it yourself, and it asks for access to your
+whole calendar because this kind of script has no smaller option. You can [read the script](app/calendar_script.gs) first. To turn it off,
+delete it in your Google account.
 
 ### Step 5: Start her with Windows (optional)
 
@@ -229,7 +227,7 @@ tested with stand ins for the big downloads. If you try it, please
 Run setup again and type 5 to change your name or city. For her voice or the speech model, change
 [app/settings.py](app/settings.py), build a new setup file with `python installer/build.py`, and run it. Her personality and fixed lines are in [app/phrases.py](app/phrases.py).
 
-## Routines and memory
+## Routines
 
 She starts with "work mode" and "study mode". Make or change one by voice:
 
@@ -237,7 +235,28 @@ She starts with "work mode" and "study mode". Make or change one by voice:
 
 You can also ask "what routines do I have", "what does work mode do" or "delete work mode".
 
-For memory, say "remember that my locker is 212", "what do you remember", "forget about my locker" or
+## Google Calendar
+
+Once it is [connected](#step-4-connect-google-calendar-optional), you can ask about it:
+
+* "What do I have today?" or "What does my week look like?"
+* "Am I free Friday at 3?"
+* "What's my next meeting?"
+* "When is my exam?"
+
+And add to it, in whatever words come out:
+
+* "Remind me to pick up the dog on Thursday at 5"
+* "Add gym to my calendar on Friday at 6 PM"
+* "I have to call the bank tomorrow, can you remind me?"
+* "Undo that", within two minutes, takes it back off
+
+If you leave out the day, she asks. If you leave out the time, reminders go off at 9 AM and she tells you so. "Remind me in
+20 minutes to check the oven" is spoken by her instead, so she has to be on. She can't make repeating events yet.
+
+## Memory
+
+Say "remember that my locker is 212", "what do you remember", "forget about my locker" or
 "forget everything". She keeps up to 40 things and refuses passwords and card numbers.
 
 ## Privacy
@@ -247,7 +266,7 @@ For memory, say "remember that my locker is 212", "what do you remember", "forge
 * Your name, city, voiceprint, routines, Spotify sign in and what you ask her to remember stay in `~/.symphony` and are ignored by git.
 * Your calendar links stay in `~/.symphony` too. Event names are never sent to a web search or given to the language
   model, since anyone can write anything in an invite.
-* These things do go online: reading your calendar from Google, web searches, song and video searches, and the place you ask the weather for.
+* These things do go online: reading and adding to your calendar, web searches, song and video searches, and the place you ask the weather for.
 
 ## Limits
 
