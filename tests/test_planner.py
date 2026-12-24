@@ -12,6 +12,7 @@ import pytest
 import planner
 from agenda import Agenda
 from planner import Planner
+from skills import Skills
 
 
 @pytest.fixture
@@ -157,3 +158,84 @@ def test_the_google_script():
     no = {"ok": False, "why": "wrong secret"}
     assert out == [no, no, {"ok": True, "calendar": "Uyi"}, {"ok": True, "id": "e2"}, "2026-12-24T22:00:00.000Z", [5],
                    {"ok": True, "id": "e3"}, 3, {"ok": False, "why": "not mine"}, {"ok": True}, ["e1", "e3"]]
+
+
+# Every one of these means the same thing
+WAYS_TO_ASK = """
+Reminder to pick up dog on Thursday
+Set a reminder to pick up dog on Thursday
+Can you add a reminder to pick up the dog on Thursday?
+Add to my calendar pick up dog on Thursday
+Add to my calendar to pick up the dog on Thursday at 5
+Put on my calendar pick up dog Thursday
+Can you put in my calendar that I have to pick up the dog on Thursday?
+I need you to remind me to pick up the dog on Thursday
+I need a reminder to pick up the dog on Thursday
+Set a calendar reminder for Thursday to pick up the dog
+Create a calendar event to pick up the dog on Thursday
+Set an event on Thursday to pick up the dog
+Add pick up the dog to my calendar for Thursday
+Add pick up the dog on Thursday to my Google Calendar
+Can you add something to my calendar? Pick up the dog on Thursday
+Make me a reminder for Thursday, pick up the dog
+Remind me Thursday pick up the dog
+On Thursday remind me to pick up the dog
+Tomorrow remind me to pick up the dog
+I want to add a reminder to my calendar to pick up the dog on Thursday
+Set me a reminder on Thursday to pick up the dog
+Add a reminder in my calendar on Thursday to pick up the dog
+Hey, can you please remind me to pick up the dog on Thursday?
+Could you set up a reminder for me to pick up the dog on Thursday
+Mark my calendar for Thursday, pick up the dog
+Schedule pick up the dog for Thursday at 3
+Add an event for Thursday called pick up the dog
+Put a reminder on my calendar for Thursday to pick up the dog
+Add event pick up the dog Thursday
+Reminder: pick up the dog, Thursday
+Set reminder, pick up dog on Thursday
+I have to pick up the dog on Thursday, can you remind me?
+I have to pick up the dog on Thursday, put that in my calendar
+Don't let me forget to pick up the dog on Thursday
+""".strip().splitlines()
+
+NOT_ASKING = """
+I made a reminder already
+Play Reminder by The Weeknd
+Put on some music
+Make a meeting agenda template
+Set the volume to 40
+Schedule looks bad today
+What's on my calendar on Friday?
+Open my calendar
+Set a timer for 10 minutes
+Create a routine called gym
+Book recommendations for the weekend
+Remind me what recursion is
+Do I have a meeting on Friday?
+I love Fridays
+Tell me a joke about calendars
+Can you see my calendar?
+Save this song
+Get me on YouTube
+Write a poem about Monday
+How do I add an event to Google Calendar?
+I hate meetings on Monday
+Make me laugh today
+""".strip().splitlines()
+
+
+@pytest.mark.parametrize("said", WAYS_TO_ASK)
+def test_many_ways_to_ask(plan, said):
+    plan.say(Skills._tidy(said, lower=False))
+    assert plan.sent[0]["title"].lower() in ("pick up dog", "pick up the dog")
+    assert "2026-12-24" in plan.sent[0].get("start", "") or plan.sent[0].get("day") == [2026, 12, 24]
+
+
+@pytest.mark.parametrize("said", NOT_ASKING)
+def test_talking_about_other_things_adds_nothing(plan, said):
+    assert plan.say(Skills._tidy(said, lower=False)) is None and not plan.sent
+
+
+def test_helps_when_it_did_not_catch_it():
+    assert "Say it like" in Planner.missed("could you maybe stick a thing in my calendar")
+    assert Planner.missed("what's on my calendar") is None and Planner.missed("explain recursion") is None

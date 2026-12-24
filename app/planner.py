@@ -26,11 +26,24 @@ from settings import WINDOWS
 
 MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
 MONTH = r"(" + "|".join(rf"{m}|{m[:3]}\.?" for m in MONTHS) + r")"
-# How people ask. Each one captures what is left: the thing itself and when it is.
-REMINDER = re.compile(r"(?:(?:set|make|create|add|put|give me|i need) )?(?:me )?(?:a |an )?(?:new )?reminder(?: (?:on|in|to) my calendar)?(?: for me)?[ ,:]*(?:to |that |about |for )?(.+)|"
-                      r"remind me[ ,]*(?:to |that |about |of )?(.+)", re.I)
-EVENT = re.compile(r"(?:add|put|schedule|create|make) (.+?) (?:to|on|in|into) (?:my |the )?(?:google )?calendar\b(.*)|"
-                   r"(?:add|create|make|schedule|put|set up|book) (?:a |an )?(?:new )?(?:calendar )?((?:event|appointment|meeting)\b.+)", re.I)
+CAL = r"(?:my |the |our )?(?:google )?cal[ea]nd[ae]r"
+MAKE = r"(?:add|put|place|create|make|set up|set|schedule|book|mark|save|stick|throw|get|give|write)"
+POLITE = re.compile(r"^(?:(?:hey|ok|okay|so|and|also|then|please|just|can you|could you|will you|would you|can i|can we|let's|go ahead and|"
+                    r"i need you to|i want you to|i'd like you to|i would like you to|i want to|i'd like to|i would like to|i need to|you should)[ ,]+)+", re.I)
+QUESTION = re.compile(r"(?:what|who|how|why|where|which|when|is|are|do i|do you|did|does|am i|have i)\b", re.I)
+# "Remind me to X", "set a calendar reminder for X"
+REMINDER = re.compile(rf"(?:(?:{MAKE}|i need|i want) )?(?:me )?(?:up )?(?:a |an |the )?(?:new |quick )?(?:calendar )?reminders?\b(?! (?:by|already|is|was))(.*)|"
+                      r"(?:remind me|don'?t let me forget|do not let me forget)\b(.*)", re.I)
+# "I have to X on Friday, can you remind me?"
+REMINDER_LAST = re.compile(r"(.+?)[ ,.;]+(?:so |and )?(?:please |can you |could you |will you )*remind me(?: (?:about|of) (?:it|that))?", re.I)
+# "Add X to my calendar", "put on my calendar X"
+EVENT = re.compile(rf"{MAKE}\b(.*?)\b(?:to|on|in|into|for)? ?{CAL}\b(.*)", re.I)
+# "I have to X on Friday, put that in my calendar"
+EVENT_LAST = re.compile(rf"(.+?)[ ,.;]+(?:so |and )?(?:please |can you |could you |will you )*{MAKE} (?:that|it|this)(?: down)? (?:to|on|in|into) {CAL}", re.I)
+# "Create an event called X", "schedule a meeting with Y"
+NEW_EVENT = re.compile(rf"{MAKE} (?:a |an |another )?(?:new )?((?:event|appointment|meeting)\b.+)", re.I)
+SCHEDULE = re.compile(r"schedule (?!looks?\b|is\b|was\b)(.+)", re.I)
+SOUNDS_LIKE_IT = re.compile(rf"\b(?:remind me (?:to|about|on|at)|{MAKE} (?:me )?(?:a |an )?(?:calendar )?(?:reminder|event)|(?:to|on|in) {CAL})\b", re.I)
 UNDO = re.compile(r"(?:undo|undo that|undo it|take that off(?: my calendar)?|(?:cancel|delete|remove) (?:that|it|that (?:reminder|event)|the (?:reminder|event)))", re.I)
 CLOCK = re.compile(r"\b(?:(?:at|around|by) )?(\d{1,2})(?::(\d\d))? ?([ap])\.?m\b\.?|\b(?:at|around|by) (\d{1,2})(?::(\d\d))?(?! ?(?:st|nd|rd|th|minutes?|hours?|days?|people|percent)\b)(?:\b| o'?clock)|"
                    r"\b(?:at )?(noon|midnight)\b", re.I)
@@ -95,10 +108,15 @@ def find_day(text, today):
 
 
 def tidy_title(text):
-    text = " ".join(text.split()).strip(" ,.!?")
-    text = re.sub(r"^(?:event|appointment)\b(?: (?:called|named|for|to))? ?", lambda m: "appointment " if m.group(0).strip().lower() == "appointment" else "", text, flags=re.I)
-    text = re.sub(r"^(?:to|that|about|for|called|on|at)\s+|(?:\s+(?:on|at|by|for|to|and|the))+$", "", text, flags=re.I)
-    return first_up(text.strip(" ,."))
+    """Cut away the words around the thing itself: "that I have to pick up the dog" becomes "Pick up the dog"."""
+    text = " ".join(re.sub(r"[?!;:]", " ", text).split())
+    text = re.sub(r"^((?:a|an|the|new) )*(event|appointment)\b(?: (?:called|named|for|to|that says))?", lambda m: "appointment" if m.group(2).lower() == "appointment" else "", text.strip(" ,."), flags=re.I)
+    before = None
+    while before != text:
+        before = text
+        text = re.sub(r"^(?:for me to|to|that|this|about|of|for|called|named|saying|that says|on|at|in|me|something|an? (?:event|reminder)|i (?:have|need|want|got) to|i'?ve got to|i gotta|i(?:'ve got| have)(?: an?)?|an?)\s+", "", text.strip(" ,."), flags=re.I)
+        text = re.sub(r"(?:\s+|^)(?:on|at|by|for|to|and|the|in|something|for me|from)$", "", text.strip(" ,."), flags=re.I)
+    return first_up(text)
 
 
 class Planner:
@@ -115,9 +133,45 @@ class Planner:
         return [f"Reminder: {text}." for text in ready]
 
     # ---- understanding ----
+    @staticmethod
+    def _request(s, now):
+        """Work out if this asks to add something. Returns (what is left to read, is it a reminder) or None."""
+        s = POLITE.sub("", s)
+        if m := REMINDER_LAST.fullmatch(s) or EVENT_LAST.fullmatch(s):
+            before = m.group(1)
+            # "On Thursday, remind me" has only a day in front, so there is nothing to add yet
+            if tidy_title(find_day(find_clock(before)[1], now.date())[2]) and not QUESTION.match(before):
+                return before, m.re is REMINDER_LAST
+        if QUESTION.match(s):
+            return None
+        if m := re.fullmatch(r"(.+?)[ ,]+(remind me\b.+)", s, re.I):  # "tomorrow at 5 remind me to..."
+            if not tidy_title(find_day(find_clock(m.group(1))[1], now.date())[2]):
+                s = f"{m.group(2)} {m.group(1)}"
+        m = REMINDER.fullmatch(s)
+        if m:
+            text = re.sub(rf"\b(?:to|on|in|into) {CAL}\b", " ", m.group(1) or m.group(2) or "", count=1, flags=re.I).strip(" ,:")
+            text = re.sub(r"^(?:for me to|to|that|about|of|for)\s+", "", text, flags=re.I)
+            return None if re.match(r"(?:what|who|how|why|where|which|when)\b", text, re.I) else (text, True)
+        if m := EVENT.fullmatch(s):
+            return f"{m.group(1)} {m.group(2)}", False
+        if m := NEW_EVENT.fullmatch(s):
+            return m.group(1), False
+        if (m := SCHEDULE.fullmatch(s)) and re.search(r"\b(?:for|on|at)\b", s, re.I) and find_day(m.group(1), now.date())[0]:
+            return m.group(1), False
+        return None
+
+    @staticmethod
+    def missed(s):
+        """A helpful answer for something that sounds like a reminder but wasn't understood."""
+        if SOUNDS_LIKE_IT.search(s) and not QUESTION.match(POLITE.sub("", s)):
+            return "I can add that, but I didn't catch all of it. Say it like: remind me to call mom on Friday at 5."
+        return None
+
     def handle(self, said, now=None):
         now = now or dt.datetime.now().astimezone()
         s = " ".join(said.replace("\u2019", "'").split()).strip(" .!?")
+        s = re.sub(r"\bon the (first|second|third|fifteenth)$", lambda m: "on the " + {"f": "1st", "s": "2nd", "t": "3rd"}[m.group(1)[0].lower()]
+                   if m.group(1).lower() != "fifteenth" else "on the 15th", s, flags=re.I)
         if self.waiting and time.time() - self.waiting[0] < 60:
             _, title, reminder, clock = self.waiting
             self.waiting = None
@@ -127,13 +181,10 @@ class Planner:
                 return self._plan(title, reminder, day, at or clock, part, now)
         if self.last and time.time() - self.last[0] < 120 and UNDO.fullmatch(s):
             return self._undo()
-        m = REMINDER.fullmatch(s) or EVENT.fullmatch(s)
-        if not m:
+        found = self._request(s, now)
+        if not found:
             return None
-        reminder = m.re is REMINDER
-        text = " ".join(g for g in m.groups() if g)
-        if re.match(r"(what|who|how|why|where|which|when)\b", text, re.I):
-            return None  # "remind me what recursion is" is a question
+        text, reminder = found
         if re.search(r"\b(every|each|daily|weekly)\b", text, re.I):
             return "I can't do repeating ones yet. Tell me one day, or make it in Google Calendar."
 
@@ -210,7 +261,12 @@ class Planner:
     def _ask(self, question):
         """Send one request to the script in your Google account."""
         try:
-            r = httpx.post(self.key["url"], json={**question, "secret": self.key["secret"]}, timeout=20, follow_redirects=True)
+            r = httpx.post(self.key["url"], json={**question, "secret": self.key["secret"]}, timeout=30, follow_redirects=True)
+            if "json" not in r.headers.get("content-type", ""):  # Google shows a web page when the script has an error
+                print(f"  (calendar script: {r.status_code}, {' '.join(re.sub(r'<[^>]+>', ' ', r.text[-1500:]).split())[:200]})", flush=True)
+                return {}
+            if not r.json().get("ok"):
+                print(f"  (calendar script said no: {r.json().get('why')})", flush=True)
             return r.json()
         except Exception as e:
             print(f"  (calendar script: {type(e).__name__})", flush=True)  # the full error would show the private address
