@@ -189,12 +189,12 @@ delete it in your Google account.
 
 ### Step 5: Start her with Windows (optional)
 
-Press Win + R, type `shell:startup` and press Enter. Copy `Hey-Symphony.bat` from your desktop into that folder.
+Press Win + R, type `shell:startup` and press Enter. Copy the **Hey Symphony** shortcut from your desktop into that folder.
 
 From then on she works like any other background app: she starts hidden when you sign in, reconnects after sleep, and a
 small keeper starts her again within a minute or so if Linux restarts or something crashes.
 
-To start her by hand, double click `Hey-Symphony.bat` on your desktop. Clicking the X or saying "shut down" turns
+To start her by hand, double click **Hey Symphony** on your desktop. Clicking the X or saying "shut down" turns
 her off until you start her again. Do that before `wsl --shutdown`, or she will start Linux again. She can't hear you while the
 laptop is asleep.
 
@@ -207,7 +207,7 @@ laptop is asleep.
 | She does not hear you | Run setup and type 4. In Windows Settings, open Privacy and security, then Microphone, and let desktop apps use it. |
 | Still no sound | Run `wsl --update`, then `wsl --shutdown`, and start her again |
 | She hears you but does not answer | Run setup and type 1 to teach her your voice again, somewhere quiet |
-| She stops answering, or didn't wake up with Windows | Double click `Hey-Symphony.bat` on your desktop. It restarts her. |
+| She stops answering, or didn't wake up with Windows | Double click **Hey Symphony** on your desktop. It restarts her. |
 | Something else | Run the command below to see her log. Setup also saves `symphony-log.txt` next to the setup file. |
 
 ```powershell
@@ -218,7 +218,7 @@ wsl --cd ~ tail -n 20 .symphony/log.txt
 
 Running a newer setup file updates her and keeps your name, voice, Spotify, calendar, memory and routines.
 
-To remove her, delete `Hey-Symphony.bat` from your desktop and Startup folder, then run
+To remove her, delete the **Hey Symphony** shortcut from your desktop and Startup folder, then run
 `wsl --cd ~ rm -r .symphony` in PowerShell. That also deletes your voiceprint, memory, Spotify sign in and calendar link.
 OpenJarvis and Ollama stay installed.
 

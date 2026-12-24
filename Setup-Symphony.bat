@@ -28,10 +28,10 @@ rem The second half of this file is a Linux script. Cut it out and run it.
 wsl %DISTRO% -e bash -c "sed '1,/^#LINUX#/d' '%~nx0' > ~/symphony-setup.sh && bash ~/symphony-setup.sh 2>&1 | tee symphony-log.txt"
 if not exist "%APPDIR%\installed.txt" goto end
 del "%APPDIR%\installed.txt"
-rem Put a start button on the desktop, and update the copy in the Startup folder if there is one.
-powershell -NoProfile -Command "foreach ($k in 'Desktop','Startup') { $d = [Environment]::GetFolderPath($k); $o = Join-Path $d 'Hey-Jarvis.bat'; $n = Join-Path $d 'Hey-Symphony.bat'; if ($k -eq 'Desktop' -or (Test-Path $o) -or (Test-Path $n)) { Copy-Item (Join-Path $env:APPDIR 'Hey-Symphony.bat') $n -Force; if (Test-Path $o) { Remove-Item $o }; Write-Host \" Updated your $k copy.\" } }"
+rem Put a shortcut on the desktop, and refresh the one in the Startup folder if there is one.
+powershell -NoProfile -ExecutionPolicy Bypass -File "%APPDIR%\shortcuts.ps1"
 echo.
-echo  FINISHED. Starting Symphony now. Wait for "Symphony is ready", then say Hey Symphony.
+echo  FINISHED. Starting Symphony now. When the island says "I'm up", say Hey Symphony.
 call "%APPDIR%\Hey-Symphony.bat"
 
 :end
@@ -3281,6 +3281,36 @@ while ($true) {
     Start-Sleep -Seconds $wait
 }
 FILE_END
+cat > "$APPDIR/shortcuts.ps1" <<'FILE_END'
+# Setup runs this to put "Hey Symphony" on the desktop, and to refresh it in the Startup folder if she is there.
+$app = $PSScriptRoot
+$system = Join-Path $env:SystemRoot 'System32'
+$shell = New-Object -ComObject WScript.Shell
+
+foreach ($place in 'Desktop', 'Startup') {
+    $folder = [Environment]::GetFolderPath($place)
+    $link = Join-Path $folder 'Hey Symphony.lnk'
+    # Older versions used a .bat file here, which flashed a black window
+    $old = 'Hey-Symphony.bat', 'Hey-Jarvis.bat' | ForEach-Object { Join-Path $folder $_ } | Where-Object { Test-Path $_ }
+    if ($place -eq 'Startup' -and -not $old -and -not (Test-Path $link)) { continue }
+
+    $s = $shell.CreateShortcut($link)
+    if ((Test-Path (Join-Path $system 'wscript.exe')) -and (Test-Path (Join-Path $system 'vbscript.dll'))) {
+        $s.TargetPath = Join-Path $system 'wscript.exe'
+        $s.Arguments = '"' + (Join-Path $app 'Hey-Symphony.vbs') + '"'
+    } else {
+        # Newer Windows can come without VBScript. Then start it minimized instead.
+        $s.TargetPath = Join-Path $app 'Hey-Symphony.bat'
+        $s.WindowStyle = 7
+    }
+    $s.WorkingDirectory = $app
+    $s.IconLocation = (Join-Path $system 'SndVol.exe') + ',0'
+    $s.Description = 'Start or restart Symphony'
+    $s.Save()
+    if (Test-Path $link) { $old | Remove-Item }
+    Write-Host " Updated Hey Symphony in your $place folder."
+}
+FILE_END
 base64 -d > "$S/wakeword.npz" <<'FILE_END'
 UEsDBC0AAAAIAAAAIQDZtrro//////////8FABQAbi5ucHkBABAAiAAAAAAAAABIAAAAAAAAAJvsF+obEMnIUMZQrZ6SWpxcpG6loG6TaaGuo6Cell9UUpSY
 F59flJIKEndLzClO1VFQL85ILEhVt1LQ0NRRqFWgCHAxM0AAAFBLAwQtAAAACAAAACEApVezev//////////CAAUAG1lYW4ubnB5AQAQAAACAAAAAAAA3QEA
@@ -4846,6 +4876,12 @@ goto find
 :run
 set "SYMPHONY_DISTRO=%DISTRO%"
 powershell -NoProfile -WindowStyle Hidden -Command "Start-Process powershell.exe -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File {0}{1}\Symphony\keeper.ps1{0}' -f [char]34, $env:LOCALAPPDATA)"
+FILE_END
+sed 's/$/\r/' > "$APPDIR/Hey-Symphony.vbs" <<'FILE_END'
+' Runs Hey-Symphony.bat without showing a black window. The 0 means hidden.
+Set files = CreateObject("Scripting.FileSystemObject")
+folder = files.GetParentFolderName(WScript.ScriptFullName)
+CreateObject("WScript.Shell").Run """" & folder & "\Hey-Symphony.bat""", 0, False
 FILE_END
 wslpath -w "$APPDIR/popup.ps1" > "$S/popup.path"
 "$PY" -c "import sys; sys.path.insert(0, '$S'); from wakeword import Wake; Wake().heard(bytes(2560))"

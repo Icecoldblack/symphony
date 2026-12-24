@@ -35,7 +35,7 @@ def main(folder=None):
 
     files = [pack_text(f"app/{p.name}", f"$S/{p.name}") for p in sorted((ROOT / "app").glob("*.py"))]
     files += [pack_text(f"app/{n}", f"$S/{n}") for n in ("run.sh", "calendar_script.gs")]
-    files += [pack_text(f"windows/{n}", f"$APPDIR/{n}") for n in ("popup.ps1", "popup_basic.ps1", "keeper.ps1")]
+    files += [pack_text(f"windows/{n}", f"$APPDIR/{n}") for n in ("popup.ps1", "popup_basic.ps1", "keeper.ps1", "shortcuts.ps1")]
 
     # The wake word model is not text, so it is stored as base64
     model = base64.b64encode((ROOT / "app/wakeword.npz").read_bytes()).decode()
@@ -45,6 +45,9 @@ def main(folder=None):
     launcher = read("windows/Hey-Symphony.template.bat").replace("{{PICK_LINUX}}", pick_linux)
     files.append(pack_text((launcher,), "$APPDIR/Hey-Symphony.bat")
                  .replace('cat > "$APPDIR/Hey-Symphony.bat"', "sed 's/$/\\r/' > \"$APPDIR/Hey-Symphony.bat\""))
+
+    files.append(pack_text("windows/Hey-Symphony.vbs", "$APPDIR/Hey-Symphony.vbs")
+                 .replace('cat > "$APPDIR/Hey-Symphony.vbs"', "sed 's/$/\\r/' > \"$APPDIR/Hey-Symphony.vbs\""))
 
     packages = [line for line in read("requirements.txt").splitlines() if line and not line.startswith("#")]
     linux = (read("installer/linux_part.sh")
