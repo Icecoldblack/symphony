@@ -89,9 +89,11 @@ echo "  3 = both"
 echo "  4 = test my microphone and speakers"
 echo "  5 = change my name or city"
 echo "  6 = connect Google Calendar, to read it and add reminders"
+echo "  7 = change the keyboard shortcut"
 echo "Type a number and press Enter, or just press Enter to skip:"
 read -r PICK || PICK=""
 case "$PICK" in *6*) "$PY" -u "$S/agenda.py" || echo "Your calendar is not connected yet. Run this again to retry." ;; esac
+case "$PICK" in *7*) "$PY" -u "$S/shortcut.py" ;; esac
 case "$PICK" in *5*) "$PY" -u "$S/me.py" ;; esac
 case "$PICK" in *4*) "$PY" -u "$S/symphony.py" --check || true ;; esac
 case "$PICK" in *2*|*3*) "$PY" -u "$S/spotify.py" || echo "Spotify is not connected yet. Run this again to retry." ;; esac

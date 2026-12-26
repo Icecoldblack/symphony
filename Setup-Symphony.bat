@@ -1478,6 +1478,8 @@ GOODBYES = _named("Later, NAME.", "Peace out.", "Alright, see ya.", "Bye. I'll j
 SHUTDOWNS = _named("Alright, clocking out. Later, NAME.", "Shutting down. Try not to miss me.", "Goodnight, NAME.")
 IM_UP = _named("I'm up, NAME. Just say Hey Symphony.")[0]
 CANT_HEAR = "I can't hear your microphone. Check that it's on and not muted. I'll keep trying."
+ONLY_RECORDING = "I'm recording. Click the red dot when you want me to stop."
+SHORTCUT_TAKEN = "Another app already uses {keys}, so I can't. Run setup and pick 7 to choose a different one."
 NOT_SURE_ITS_YOU = _named("Was that you, NAME? Say it again.")[0]
 
 # Her maker stays the same no matter who is using her
@@ -1847,6 +1849,7 @@ class Popup:
     def __init__(self):
         self.p, self.lock, self.ready = None, threading.Lock(), False
         self.recording, self.on_exit, self.on_stop = None, lambda: None, lambda: None
+        self.shortcut, self.on_talk, self.on_taken = None, lambda: None, lambda: None
         self._open("popup.ps1")
 
     def _open(self, name):
@@ -1861,12 +1864,17 @@ class Popup:
             print(f"  (no popup window: {e})", flush=True)  # she still works, just without a window
 
     def _hear(self, p):
-        """The popup can talk back: it writes STOP when the red dot is clicked."""
+        """The popup can talk back: STOP when the red dot is clicked, TALK when the shortcut is pressed."""
         for line in p.stdout:
             text = line.decode(errors="replace").strip()
             if text == "STOP":
                 print("  (the red dot was clicked)", flush=True)
                 self.on_stop()
+            elif text == "TALK":
+                self.on_talk()
+            elif text == "SHORTCUT taken":
+                print("  (another app already uses the shortcut)", flush=True)
+                self.on_taken()
             elif text:
                 print(f"  (popup: {text})", flush=True)
 
@@ -1879,6 +1887,8 @@ class Popup:
         if name == "popup.ps1":  # the island could not run here, so use the simpler card
             print(f"  (the island closed with code {code}, opening the simple popup)", flush=True)
             self._open("popup_basic.ps1")
+            if self.shortcut:
+                print("  (the simple popup can't use the keyboard shortcut)", flush=True)
             if self.ready:
                 self.send("READY")
             if self.recording:
@@ -1892,6 +1902,12 @@ class Popup:
         """Show the red dot with a clock while recording. None hides it."""
         self.recording = began
         self.send("REC", str(int(time.time() - began)) if began else "off")
+
+    def listen_for(self, keys):
+        """Ask for the keyboard shortcut. keys comes from shortcut.py. Only the island can do this."""
+        self.shortcut = keys
+        if keys:
+            self.send("SHORTCUT", "{} {} {}".format(*keys))
 
     def send(self, cmd, text=""):
         self.ready = self.ready or cmd == "READY"
@@ -2006,6 +2022,7 @@ WHISPER = "base.en"                  # speech to text model. "small.en" is bette
 FOLLOW_UP_SECONDS = 6    # how long she keeps listening after an answer
 MEMORY = 12              # how many past messages she can see in one chat
 MAX_ANSWER_TOKENS = 220  # keeps spoken answers short
+SHORTCUT = "Ctrl+Alt+Y"  # wakes her up from the keyboard. Setup can change it
 
 # Where her files live inside Linux
 HOME = Path.home() / ".symphony"
@@ -2023,6 +2040,80 @@ CITY = _me.get("city", "")  # used when you ask about the weather without a plac
 # Audio format used everywhere: 16,000 samples a second, handled in 80 ms pieces
 RATE = 16000
 CHUNK = 1280
+FILE_END
+cat > "$S/shortcut.py" <<'FILE_END'
+"""The keyboard shortcut that wakes her up without saying her name.
+
+The island asks Windows for this one combination and tells us when it is pressed. Windows never
+tells it about anything else you type.
+"""
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))  # find our own files even in Python's safe mode
+
+from settings import HOME, SHORTCUT
+
+SAVED = HOME / "shortcut.txt"
+# Windows adds these numbers together to know which keys have to be held down
+HOLD = {"ctrl": (2, "Ctrl"), "control": (2, "Ctrl"), "alt": (1, "Alt"), "shift": (4, "Shift"), "win": (8, "Win"), "windows": (8, "Win")}
+
+
+def read_keys(text):
+    """Turn "ctrl+alt+y" into (3, 89, "Ctrl + Alt + Y"), which is what Windows needs. None if it can't be used."""
+    parts = [p for p in re.split(r"[\s+]+", text.lower()) if p]
+    if not parts:
+        return None
+    *held, key = parts
+    if any(h not in HOLD for h in held):
+        return None
+    held = dict(HOLD[h] for h in held)  # the same key twice only counts once
+    # With only one key held, it could take over things like Ctrl + C in every app
+    if len(held) < 2:
+        return None
+    if re.fullmatch(r"[a-z0-9]", key):
+        code = ord(key.upper())
+    elif key == "space":
+        code = 32
+    elif re.fullmatch(r"f([1-9]|1[01])", key):  # Windows keeps F12 for itself
+        code = 111 + int(key[1:])
+    else:
+        return None
+    names = [name for number, name in ((2, "Ctrl"), (8, "Win"), (1, "Alt"), (4, "Shift")) if number in held]
+    return sum(held), code, " + ".join(names + [key.title()])
+
+
+def load():
+    """The shortcut to use, or None if it was turned off."""
+    try:
+        text = SAVED.read_text().strip()
+    except (OSError, ValueError):
+        text = SHORTCUT
+    return None if text == "off" else read_keys(text) or read_keys(SHORTCUT)
+
+
+def main():
+    """Setup runs this to change it."""
+    now = load()
+    print(f"\nYour shortcut is {now[2] if now else 'off'}. Press it and talk, without saying her name.")
+    while True:
+        print("Type a new one, like ctrl+alt+j. Type off to turn it off, or just press Enter to keep it:", flush=True)
+        text = sys.stdin.readline().strip().lower()
+        if not text:
+            print("Kept how it was.")
+            return
+        keys = read_keys(text)
+        if keys or text == "off":
+            HOME.mkdir(exist_ok=True)
+            SAVED.write_text(text)
+            print(f"Saved. {'Press ' + keys[2] + ' to talk to her.' if keys else 'The shortcut is off.'}")
+            return
+        print("That one won't work. Hold at least two of Ctrl, Alt, Shift and Win, plus a letter, a number, Space or F1 to F11.")
+
+
+if __name__ == "__main__":
+    main()
 FILE_END
 cat > "$S/skills.py" <<'FILE_END'
 """Things Symphony does directly, without asking the language model.
@@ -2808,11 +2899,11 @@ if __name__ == "__main__":
     sys.exit(login())
 FILE_END
 cat > "$S/symphony.py" <<'FILE_END'
-"""Say "Hey Symphony" and talk. This is the main program that ties everything together.
+"""Say "Hey Symphony", or press the shortcut, and talk. This is the main program that ties everything together.
 
 The loop is simple:
-  1. Listen for the wake phrase.
-  2. Check that it is the owner's voice.
+  1. Listen for the wake phrase or the keyboard shortcut.
+  2. Check that it is the owner's voice. The shortcut skips this.
   3. Record the request and turn it into text.
   4. If it is a command, do it. If it needs live facts, search the web. Otherwise ask the model.
   5. Say the answer, then wait a few seconds for a follow up.
@@ -2831,6 +2922,7 @@ sys.path.insert(0, str(Path(__file__).parent))  # find our own files even in Pyt
 import numpy as np
 
 import phrases
+import shortcut
 from audio import Mic, chime, loudness, record_request
 from brain import Brain
 from popup import Popup
@@ -2987,7 +3079,11 @@ def main():
     recent = collections.deque(maxlen=WINDOW)  # the last two seconds of sound
     volumes = collections.deque(maxlen=60)     # used to learn how loud the room is
     almost, hide_at = 0.0, 0.0
-    print("\n" + READY, flush=True)
+    called, keys = threading.Event(), shortcut.load()  # called is set when the shortcut is pressed
+    popup.on_talk = called.set
+    popup.on_taken = lambda: skills.meetings.notices.append(phrases.SHORTCUT_TAKEN.format(keys=keys[2]))
+    popup.listen_for(keys)
+    print("\n" + READY + (f" Or press {keys[2]}." if keys else ""), flush=True)
     popup.send("READY")
     popup.show(phrases.IM_UP, "Ready")  # so you know when you can start talking to her
     hide_at, told_deaf = time.time() + 5, False
@@ -3017,14 +3113,23 @@ def main():
             print(f"  ({text})", flush=True)
             popup.show(text, "Notes")  # shown without a sound, in case you are in another call
             hide_at = time.time() + 9
-        if not wake.heard(chunk):
+        pressed = called.is_set()
+        if pressed:
+            called.clear()
+            print("\n  (the shortcut was pressed)", flush=True)
+            if skills.meetings.on or mic.trouble:  # she can't talk now, so say why
+                popup.show(phrases.ONLY_RECORDING if skills.meetings.on else phrases.CANT_HEAR, "Busy")
+                hide_at = time.time() + 6
+                continue
+            almost = hide_at = 0.0
+        elif not wake.heard(chunk):
             continue
         if skills.meetings.on:
             quiet_stop(mic, float(np.percentile(volumes, 25)), ears, skills, voice, b"".join(recent))
             wake.reset()
             continue
 
-        if voice:
+        if voice and not pressed:  # whoever pressed it is already sitting at your laptop
             match = voice.score(b"".join(recent))
             second_try = match >= ALMOST and time.time() - almost < 10
             if match < voice.limit and not second_try:
@@ -3049,6 +3154,7 @@ def main():
         mic.flush()
         wake.reset()
         volumes.clear()
+        called.clear()  # pressing it during a chat should not start another one
         print("\n" + READY, flush=True)
 
 
@@ -3566,6 +3672,58 @@ public class IslandView : FrameworkElement
     }
 }
 
+// The keyboard shortcut. Windows only reports this one combination, never anything else you type.
+public static class Shortcut
+{
+    [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr window, int id, uint hold, uint key);
+    [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr window, int id);
+    const int Id = 1, Pressed = 0x0312;  // Pressed is WM_HOTKEY, the message Windows sends
+    const uint NoRepeat = 0x4000;        // holding it down counts as one press
+    public static string Name = "";      // like "Ctrl + Alt + Y", or empty while there is none
+    public static Action Changed;
+    static DispatcherTimer again;
+    static bool listening;
+
+    static void Tell(string line) { Console.Out.WriteLine(line); Console.Out.Flush(); }
+
+    // The order looks like "3 89 Ctrl + Alt + Y": the keys to hold, the last key, and how to show it
+    public static void Use(string order)
+    {
+        string[] part = order.Split(new char[] { ' ' }, 3);
+        uint hold = uint.Parse(part[0]) | NoRepeat, key = uint.Parse(part[1]);
+        if (!listening) { listening = true; ComponentDispatcher.ThreadFilterMessage += Hear; }
+        if (again != null) again.Stop();
+        UnregisterHotKey(IntPtr.Zero, Id);
+        Name = "";
+        if (Try(hold, key, part[2])) return;
+        // After a restart the old island can hold it for a moment, so keep trying before giving up
+        int left = 15;
+        again = new DispatcherTimer();
+        again.Interval = TimeSpan.FromSeconds(1);
+        again.Tick += delegate
+        {
+            if (Try(hold, key, part[2])) again.Stop();
+            else if (--left <= 0) { again.Stop(); Tell("SHORTCUT taken"); }
+        };
+        again.Start();
+    }
+
+    static bool Try(uint hold, uint key, string name)
+    {
+        if (!RegisterHotKey(IntPtr.Zero, Id, hold, key)) return false;
+        Name = name;
+        if (Changed != null) Changed();
+        return true;
+    }
+
+    static void Hear(ref MSG m, ref bool handled)
+    {
+        if (m.message != Pressed || m.wParam.ToInt64() != Id) return;
+        handled = true;
+        Tell("TALK");
+    }
+}
+
 public static class Island
 {
     [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
@@ -3574,13 +3732,19 @@ public static class Island
     static Window win;
     static IslandView view;
     static Forms.NotifyIcon tray;
-    static bool moving;
+    static bool moving, ready;
     static Forms.ToolStripItem stop;
 
     static void Leave(int code) { if (tray != null) tray.Visible = false; Environment.Exit(code); }
 
     // The listener reads this line and finishes the meeting notes
     static void AskToStop() { Console.Out.WriteLine("STOP"); Console.Out.Flush(); }
+
+    // What the tray icon says when the mouse is over it. Windows allows 63 letters.
+    static void ShowIdle()
+    {
+        tray.Text = "Symphony is listening. " + (Shortcut.Name == "" ? "Say Hey Symphony" : "Shortcut: " + Shortcut.Name);
+    }
 
     static void Place()
     {
@@ -3610,8 +3774,9 @@ public static class Island
         switch (cmd)
         {
             case "READY":
-                tray.Text = "Symphony is listening for Hey Symphony";
-                tray.ShowBalloonTip(4000, "Symphony is ready", "Just say \"Hey Symphony\".", Forms.ToolTipIcon.None);
+                ready = true;
+                ShowIdle();
+                tray.ShowBalloonTip(4000, "Symphony is ready", "Just say \"Hey Symphony\"" + (Shortcut.Name == "" ? "." : " or press " + Shortcut.Name + "."), Forms.ToolTipIcon.None);
                 break;
             case "SHOW":
                 view.Clear(); view.Mode = "listen"; view.Open(); Appear();
@@ -3621,9 +3786,10 @@ public static class Island
                 if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out from)) from = -1;  // "off"
                 view.Record(from);
                 stop.Visible = from >= 0;
-                tray.Text = from < 0 ? "Symphony is listening for Hey Symphony" : "Symphony is recording a meeting";
+                if (from < 0) ShowIdle(); else tray.Text = "Symphony is recording a meeting";
                 if (from >= 0) Appear();
                 break;
+            case "SHORTCUT": Shortcut.Use(text); break;
             case "HIDE": view.Wanted = false; break;
             case "CLEAR": view.Clear(); break;
             case "STATUS":
@@ -3665,6 +3831,7 @@ public static class Island
         view = new IslandView();
         view.Closed = delegate { Leave(10); };
         view.Stopped = AskToStop;
+        Shortcut.Changed = delegate { if (ready && !view.Recording) ShowIdle(); };
         win = new Window();
         win.Title = "Symphony"; win.WindowStyle = WindowStyle.None; win.ResizeMode = ResizeMode.NoResize;
         win.AllowsTransparency = true; win.Background = null; win.Topmost = true;
@@ -6096,9 +6263,11 @@ echo "  3 = both"
 echo "  4 = test my microphone and speakers"
 echo "  5 = change my name or city"
 echo "  6 = connect Google Calendar, to read it and add reminders"
+echo "  7 = change the keyboard shortcut"
 echo "Type a number and press Enter, or just press Enter to skip:"
 read -r PICK || PICK=""
 case "$PICK" in *6*) "$PY" -u "$S/agenda.py" || echo "Your calendar is not connected yet. Run this again to retry." ;; esac
+case "$PICK" in *7*) "$PY" -u "$S/shortcut.py" ;; esac
 case "$PICK" in *5*) "$PY" -u "$S/me.py" ;; esac
 case "$PICK" in *4*) "$PY" -u "$S/symphony.py" --check || true ;; esac
 case "$PICK" in *2*|*3*) "$PY" -u "$S/spotify.py" || echo "Spotify is not connected yet. Run this again to retry." ;; esac
