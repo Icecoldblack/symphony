@@ -147,14 +147,18 @@ def record_request(mic, room_noise, wait_seconds, popup=None):
     """Record one spoken request. Returns None if nobody starts talking in time.
 
     Anything clearly louder than the room counts as talking. Recording stops after
-    about a second of quiet, or after 30 seconds.
+    about a second of quiet, or after 30 seconds. The room can change while you talk, for example when
+    music starts, so the quietest moments of the last three seconds keep raising or lowering the bar.
     """
-    level = min(max(250.0, room_noise * 2.5), 2500.0)
-    frames, loud, quiet, started = [], 0, 0, False
+    level = lowest = min(max(250.0, room_noise * 2.5), 2500.0)
+    frames, loud, quiet, started, volumes = [], 0, 0, False, []
     for i in range(int(30 / SECONDS_PER_CHUNK)):
         c = mic.read()
         frames.append(c)
         volume = loudness(c)
+        volumes = volumes[-36:] + [volume]
+        if len(volumes) >= 12:
+            level = min(max(lowest, float(np.percentile(volumes, 10)) * 1.8), 4000.0)
         if popup:  # make the dots move with your voice
             popup.send("LEVEL", f"{min(1.0, max(0.0, volume - level / 2) / (level * 3)):.2f}")
         if volume > level:

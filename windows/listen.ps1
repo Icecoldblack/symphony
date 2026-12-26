@@ -1,10 +1,13 @@
-# Listens to what the laptop is playing, so meeting notes include the people on a call.
+# Listens to what the laptop is playing. Symphony uses it to tell music and videos apart from you, and to
+# include the people on a call in meeting notes. It can also turn other apps down while you talk to her.
 # Sends plain sound (16000 samples a second, 16 bit, one channel) to the listener in Linux.
-# It only runs during a recording, writes nothing to disk, and stops when Symphony closes the pipe.
+# It never writes sound to disk, and stops when Symphony closes the pipe.
+param([switch]$Mix)  # with this it may also turn other apps down
 $code = @'
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -51,6 +54,162 @@ interface IAudioCaptureClient
     [PreserveSig] int GetNextPacketSize(out uint frames);
 }
 
+[ComImport, Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioSessionManager2
+{
+    [PreserveSig] int GetAudioSessionControl(IntPtr session, int flags, out IntPtr control);
+    [PreserveSig] int GetSimpleAudioVolume(IntPtr session, int flags, out IntPtr volume);
+    [PreserveSig] int GetSessionEnumerator(out IAudioSessionEnumerator sessions);
+}
+
+[ComImport, Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioSessionEnumerator
+{
+    [PreserveSig] int GetCount(out int count);
+    [PreserveSig] int GetSession(int index, [MarshalAs(UnmanagedType.IUnknown)] out object session);
+}
+
+[ComImport, Guid("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioSessionControl2
+{
+    [PreserveSig] int GetState(out int state);
+    [PreserveSig] int GetDisplayName(out IntPtr name);
+    [PreserveSig] int SetDisplayName(IntPtr name, IntPtr context);
+    [PreserveSig] int GetIconPath(out IntPtr path);
+    [PreserveSig] int SetIconPath(IntPtr path, IntPtr context);
+    [PreserveSig] int GetGroupingParam(out Guid group);
+    [PreserveSig] int SetGroupingParam(ref Guid group, IntPtr context);
+    [PreserveSig] int RegisterAudioSessionNotification(IntPtr events);
+    [PreserveSig] int UnregisterAudioSessionNotification(IntPtr events);
+    [PreserveSig] int GetSessionIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string id);
+    [PreserveSig] int GetSessionInstanceIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string id);
+    [PreserveSig] int GetProcessId(out uint process);
+    [PreserveSig] int IsSystemSoundsSession();
+}
+
+[ComImport, Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface ISimpleAudioVolume
+{
+    [PreserveSig] int SetMasterVolume(float level, IntPtr context);
+    [PreserveSig] int GetMasterVolume(out float level);
+}
+
+// Turns every other app down while you talk to her, and back up afterwards. Windows remembers how loud each
+// app is, so what it was before is kept in a small file in case something crashes or an app closes in between.
+public class Mixer
+{
+    const float Low = 0.15f;  // how much is left of each app's volume
+    // Her own voice comes out of these, because Linux plays its sound through them
+    static readonly string[] Hers = { "msrdc", "mstsc", "wslhost", "wsl", "wslg" };
+    readonly Dictionary<string, float> before = new Dictionary<string, float>();
+    readonly string file;
+    bool low;
+
+    public Mixer(string file)
+    {
+        this.file = file;
+        try
+        {
+            foreach (string line in File.ReadAllLines(file))
+            {
+                string[] part = line.Split(new char[] { '\t' }, 2);
+                before[part[1]] = float.Parse(part[0], CultureInfo.InvariantCulture);
+            }
+        }
+        catch (Exception) { }  // usually there is no file
+    }
+
+    void Save()
+    {
+        try
+        {
+            if (before.Count == 0) { File.Delete(file); return; }
+            List<string> lines = new List<string>();
+            foreach (KeyValuePair<string, float> b in before) lines.Add(b.Value.ToString(CultureInfo.InvariantCulture) + "\t" + b.Key);
+            File.WriteAllLines(file, lines.ToArray());
+        }
+        catch (Exception) { }
+    }
+
+    public class App { public string Id; public Func<float> Get; public Action<float> Set; }
+
+    // Every app that has sound open right now
+    protected virtual List<App> Apps()
+    {
+        List<App> apps = new List<App>();
+        IMMDevice device; object o; IAudioSessionEnumerator sessions; int count;
+        Guid manager = new Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F");
+        if (((IMMDeviceEnumerator)new DeviceEnumerator()).GetDefaultAudioEndpoint(0, 0, out device) < 0) return apps;
+        if (device.Activate(ref manager, 23, IntPtr.Zero, out o) < 0) return apps;
+        if (((IAudioSessionManager2)o).GetSessionEnumerator(out sessions) < 0 || sessions.GetCount(out count) < 0) return apps;
+        for (int i = 0; i < count; i++)
+        {
+            if (sessions.GetSession(i, out o) < 0) continue;
+            IAudioSessionControl2 session = o as IAudioSessionControl2;
+            ISimpleAudioVolume volume = o as ISimpleAudioVolume;
+            string id; uint process;
+            if (session == null || volume == null || session.IsSystemSoundsSession() == 0) continue;
+            if (session.GetProcessId(out process) < 0 || session.GetSessionIdentifier(out id) < 0 || string.IsNullOrEmpty(id)) continue;
+            string name;
+            try { using (Process p = Process.GetProcessById((int)process)) name = p.ProcessName.ToLowerInvariant(); }
+            catch (Exception) { continue; }  // it just closed
+            if (Array.IndexOf(Hers, name) >= 0) continue;
+            apps.Add(new App
+            {
+                Id = id,
+                Get = delegate { float v; return volume.GetMasterVolume(out v) < 0 ? -1 : v; },
+                Set = delegate(float v) { volume.SetMasterVolume(v, IntPtr.Zero); }
+            });
+        }
+        return apps;
+    }
+
+    // Called when something changes and every second or so, which also catches apps that start in between
+    void Apply(int steps)
+    {
+        List<App> move = new List<App>(); List<float> from = new List<float>(), to = new List<float>();
+        List<string> done = new List<string>();
+        foreach (App app in Apps())
+        {
+            float now = app.Get(), was;
+            if (now < 0) continue;
+            bool known = before.TryGetValue(app.Id, out was);
+            if (low)
+            {
+                if (!known) { if (now < 0.02f) continue; before[app.Id] = was = now; }
+                if (now <= was * Low + 0.01f) continue;
+                move.Add(app); from.Add(now); to.Add(was * Low);
+            }
+            else if (known)
+            {
+                done.Add(app.Id);
+                // If you moved its volume yourself in between, leave it the way you put it
+                if (Math.Abs(now - was * Low) < 0.03f) { move.Add(app); from.Add(now); to.Add(was); }
+            }
+        }
+        if (low) Save();  // before touching anything
+        for (int i = 1; i <= steps && move.Count > 0; i++)
+        {
+            for (int k = 0; k < move.Count; k++) move[k].Set(from[k] + (to[k] - from[k]) * i / steps);
+            if (i < steps) Thread.Sleep(25);
+        }
+        if (done.Count > 0) { foreach (string id in done) before.Remove(id); Save(); }
+    }
+
+    public void Turn(bool down)
+    {
+        lock (before) { try { if (low == down) return; low = down; Apply(down ? 3 : 10); } catch (Exception e) { Problem(e); } }
+    }
+
+    public void Look()
+    {
+        lock (before) { try { if (low || before.Count > 0) Apply(1); } catch (Exception e) { Problem(e); } }
+    }
+
+    bool told;
+    void Problem(Exception e) { if (!told) Console.Error.WriteLine("  (could not change the volume of other apps: " + e.Message + ")"); told = true; }
+}
+
 // Mixes all channels into one and lowers the rate by averaging
 public class Squeeze
 {
@@ -91,6 +250,9 @@ public static class Listener
     static readonly Stream Out = Console.OpenStandardOutput();
     static readonly Stopwatch Clock = new Stopwatch();
     static long sent;  // samples
+    static readonly Mixer Others = new Mixer(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Symphony", "volumes.txt"));
+
+    static void Leave(int code) { Others.Turn(false); Environment.Exit(code); }  // never leave other apps quiet
 
     static void Check(int result, string what)
     {
@@ -169,16 +331,29 @@ public static class Listener
         finally { client.Stop(); Marshal.ReleaseComObject(reader); Marshal.ReleaseComObject(client); }
     }
 
-    public static void Run()
+    public static void Run(bool mix)
     {
         Thread watch = new Thread(delegate()
         {
-            Stream input = Console.OpenStandardInput();
-            while (input.ReadByte() >= 0) { }
-            Environment.Exit(0);
+            // Symphony writes LOW when you start talking to her and BACK when you are done
+            StreamReader input = new StreamReader(Console.OpenStandardInput());
+            string line;
+            try
+            {
+                while ((line = input.ReadLine()) != null)
+                {
+                    if (line == "LOW" && mix) Others.Turn(true);
+                    if (line == "BACK") Others.Turn(false);
+                }
+            }
+            catch (Exception) { }  // Linux was shut down
+            Leave(0);
         });
         watch.IsBackground = true;
         watch.Start();
+        Thread look = new Thread(delegate() { while (true) { Others.Look(); Thread.Sleep(1000); } });
+        look.IsBackground = true;
+        if (mix) look.Start();
         Thread work = new Thread(delegate()
         {
             Clock.Start();
@@ -187,11 +362,11 @@ public static class Listener
             {
                 double began = Clock.Elapsed.TotalSeconds;
                 try { Record((IMMDeviceEnumerator)new DeviceEnumerator()); failed = 0; }
-                catch (IOException) { Environment.Exit(0); }  // Symphony closed the pipe
+                catch (IOException) { Leave(0); }  // Symphony closed the pipe
                 catch (Exception e)
                 {
                     if (Clock.Elapsed.TotalSeconds - began > 10) failed = 0;
-                    if (++failed >= 5) { Console.Error.WriteLine("  (laptop sound: " + e.Message + ")"); Environment.Exit(3); }
+                    if (++failed >= 5) { Console.Error.WriteLine("  (laptop sound: " + e.Message + ")"); Leave(3); }
                     Thread.Sleep(1000);
                 }
             }
@@ -204,7 +379,7 @@ public static class Listener
 '@
 try {
     Add-Type -IgnoreWarnings -TypeDefinition $code
-    [Listener]::Run()
+    [Listener]::Run($Mix.IsPresent)
 }
 catch {
     [Console]::Error.WriteLine("  (laptop sound: $_)")

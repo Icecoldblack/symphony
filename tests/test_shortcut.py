@@ -72,7 +72,7 @@ class Stop(Exception):
 @pytest.fixture
 def run(monkeypatch, tmp_path):
     """Runs the real main loop with everything around it pretend. steps[i] happens before sound number i."""
-    def go(steps, recording=False, trouble=False, says_her_name=()):
+    def go(steps, recording=False, trouble=False, says_her_name=(), song=False, right_voice=False):
         shown, chats, at = [], [], iter(range(1000))
         popup = types.SimpleNamespace(send=lambda *a: None, show=lambda text, status: shown.append(text), listen_for=lambda keys: shown.append(keys))
 
@@ -94,7 +94,11 @@ def run(monkeypatch, tmp_path):
             return True
 
         meetings = types.SimpleNamespace(on=recording, notices=[], room=None, check=lambda: None, ready=lambda: None)
-        voice = types.SimpleNamespace(limit=0.4, score=lambda pcm: 0.0)  # never the right voice
+        voice = types.SimpleNamespace(limit=0.4, score=lambda pcm: 0.9 if right_voice else 0.0)
+        volume = []
+        laptop = types.SimpleNamespace(playing=song, made=lambda sound: song, turn_down=lambda: volume.append("down"), turn_up=lambda: volume.append("up"))
+        monkeypatch.setattr(symphony, "Laptop", lambda: laptop)
+        go.volume = volume
         monkeypatch.setattr(symphony, "HOME", tmp_path)
         monkeypatch.setattr(symphony, "Popup", lambda: popup)
         monkeypatch.setattr(symphony, "Skills", lambda p: types.SimpleNamespace(memory=None, meetings=meetings, due=lambda: []))
@@ -144,3 +148,10 @@ def test_it_says_so_when_the_microphone_is_gone(run):
 def test_she_tells_you_when_another_app_has_it(run):
     shown, _ = run({2: lambda p: p.on_taken()})
     assert shown[-1] == "Another app already uses Ctrl + Alt + Y, so I can't. Run setup and pick 7 to choose a different one."
+
+
+def test_a_song_that_says_something_like_her_name(run):
+    assert run({2: lambda p: None}, says_her_name=(1,), right_voice=True)[1] == [1]
+    assert run.volume == ["down", "up"]  # other apps are only quieter during the chat
+    assert run({2: lambda p: None}, says_her_name=(1,), right_voice=True, song=True)[1] == [] and not run.volume
+    assert run({2: press}, song=True)[1] == [2]  # the shortcut always works

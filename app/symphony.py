@@ -24,19 +24,21 @@ import phrases
 import shortcut
 from audio import Mic, chime, loudness, record_request
 from brain import Brain
+from laptop import SAME_ASKED, Laptop
 from popup import Popup
-from settings import FOLLOW_UP_SECONDS, HOME
+from settings import FOLLOW_UP_SECONDS, HOME, RATE
 from skills import Skills
 from speech import Ears, Speaker
 from voiceid import WINDOW, VoiceID
 from wakeword import Wake
 
 READY = 'Listening for "Hey Symphony". Say "goodbye" to end a chat. Say "shut down" to turn it off.'
+MUSIC_ON = ("Playing ", "Skipping", "It's already playing")  # answers that mean music is on now
 ALMOST = 0.28  # a voice match above this, but under the cutoff, gets a second chance
 
 
 def answer(said, brain, speaker, popup, skills):
-    """Work out an answer and say it, one sentence at a time."""
+    """Work out an answer and say it, one sentence at a time. Returns what she did, if it was a command."""
     sentences: queue.Queue = queue.Queue()
 
     def talk():  # runs beside the model, so she speaks while the rest is still being written
@@ -56,6 +58,7 @@ def answer(said, brain, speaker, popup, skills):
         sentences.put(s)
 
     print("Symphony: ", end="", flush=True)
+    done = None
     started = time.time()
     skills.tell = emit  # so a routine can say something before it is finished
     try:
@@ -80,6 +83,7 @@ def answer(said, brain, speaker, popup, skills):
     sentences.put(None)
     talking.join()
     print(flush=True)
+    return done
 
 
 def announce_timer(text, speaker, popup):
@@ -93,9 +97,17 @@ def announce_timer(text, speaker, popup):
     popup.send("HIDE")
 
 
-def chat(mic, room_noise, ears, brain, speaker, popup, skills) -> bool:
+def chat(mic, room_noise, ears, brain, speaker, popup, skills, laptop=None) -> bool:
     """One conversation. Returns False when she was told to shut down."""
+    not_you = 0
     while (sound := record_request(mic, room_noise, FOLLOW_UP_SECONDS, popup)) is not None:
+        # Without this she would answer the words of a song
+        if laptop and laptop.made(sound, SAME_ASKED):
+            not_you += 1
+            if not_you == 2:
+                break  # it keeps playing, so stop listening
+            continue
+        not_you = 0
         popup.send("STATUS", "Thinking...")
         said = ears.text(sound)
         if not said:
@@ -112,9 +124,11 @@ def chat(mic, room_noise, ears, brain, speaker, popup, skills) -> bool:
             popup.send("SAY", bye)
             speaker.say(bye)
             break
-        answer(said, brain, speaker, popup, skills)
+        done = answer(said, brain, speaker, popup, skills)
         if skills.meetings.on:
             break  # a meeting is being recorded now, so stop listening for more
+        if done and done.startswith(MUSIC_ON):
+            break  # let the music play instead of listening over it
         time.sleep(0.3)  # let the speakers go quiet
         mic.flush()      # so she does not hear herself
         popup.send("STATUS", "Listening for a follow up...")
@@ -175,6 +189,7 @@ def main():
     wake = Wake(extra=0.0 if voice else 0.15)  # pickier when nothing else checks who is talking
     mic = Mic()
     mic.also = skills.meetings.room
+    laptop = Laptop()
     recent = collections.deque(maxlen=WINDOW)  # the last two seconds of sound
     volumes = collections.deque(maxlen=60)     # used to learn how loud the room is
     almost, hide_at = 0.0, 0.0
@@ -204,7 +219,9 @@ def main():
             if skills.meetings.on:
                 skills.meetings.notices.append(text)  # never make noise during a meeting
                 continue
+            laptop.turn_down()
             announce_timer(text, speaker, popup)
+            laptop.turn_up()
             mic.flush()
         skills.meetings.check()
         if skills.meetings.notices and not hide_at:
@@ -228,6 +245,9 @@ def main():
             wake.reset()
             continue
 
+        if not pressed and laptop.made(b"".join(recent)[-3 * RATE:]):  # the last second and a half
+            wake.reset()
+            continue
         if voice and not pressed:  # whoever pressed it is already sitting at your laptop
             match = voice.score(b"".join(recent))
             second_try = match >= ALMOST and time.time() - almost < 10
@@ -242,9 +262,14 @@ def main():
             print(f"  (your voice: match {match:.2f})", flush=True)
 
         print("\nYes?", flush=True)
+        # Turn the music down first, and expect the room to be that much quieter
+        room_noise = float(np.percentile(volumes, 25)) * (0.3 if laptop.playing else 1)
+        laptop.turn_down()
         popup.show(random.choice(phrases.GREETINGS), "Listening...")
         chime()
-        if not chat(mic, float(np.percentile(volumes, 25)), ears, brain, speaker, popup, skills):
+        keep_going = chat(mic, room_noise, ears, brain, speaker, popup, skills, laptop)
+        laptop.turn_up()
+        if not keep_going:
             skills.meetings.close()
             return 0
         skills.meetings.ready()
