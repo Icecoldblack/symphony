@@ -28,7 +28,18 @@ API, ACCOUNTS = "https://api.spotify.com/v1", "https://accounts.spotify.com"
 PORT = 8898
 REDIRECT = f"http://127.0.0.1:{PORT}/callback"
 SCOPES = "user-read-playback-state user-modify-playback-state"
+NOT_READY = "I opened Spotify, but it isn't ready yet. Ask me again in a moment."
+NOT_ALLOWED = "Spotify wouldn't let me do that."
 EXPIRED = "Your Spotify sign in ran out. Run Setup Symphony again and pick 2."
+
+
+# Kinds of music and moods. For these a playlist is a better answer than a song with that name
+KINDS = set("""rap hip hop hiphop r&b rnb jazz pop rock country gospel lofi lo-fi classical house techno edm drill trap soul reggae afrobeats afrobeat amapiano kpop k-pop
+    latin salsa indie metal punk blues funk disco folk christian worship chill sad happy workout gym study studying focus party sleep sleeping relaxing calm hype upbeat love
+    old new school throwback throwbacks driving morning christmas holiday summer winter coding cooking cleaning running piano instrumental acoustic dance 80s 90s 2000s
+    and the for to a good best top hits vibe vibes beats""".split())
+MUSIC_WORDS = r"(?:music|songs?|tunes|playlist|mix|vibes|beats|radio)"
+SOMETHING = "lofi beats"  # what she plays for "play music" if you have never played anything
 
 
 class SpotifyError(Exception):
@@ -61,6 +72,9 @@ class Spotify:
     def save(self, token):
         self.saved.update(access=token["access_token"], expires=time.time() + token["expires_in"] - 60,
                           refresh=token.get("refresh_token") or self.saved.get("refresh"))
+        self._keep()
+
+    def _keep(self):
         temp = SAVED.with_suffix(".tmp")
         with open(os.open(temp, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600), "w") as f:
             json.dump(self.saved, f)
@@ -79,7 +93,7 @@ class Spotify:
             raise SpotifyError(EXPIRED)
         if r.status_code == 403:
             print(f"  (spotify 403: {r.text[:200]})", flush=True)
-            raise SpotifyError("Spotify needs Premium for that." if "PREMIUM" in r.text.upper() else "Spotify wouldn't let me do that.")
+            raise SpotifyError("Spotify needs Premium for that." if "PREMIUM" in r.text.upper() else NOT_ALLOWED)
         if r.status_code == 429:
             raise SpotifyError("Spotify is asking me to slow down. Try again in a minute.")
         return r
@@ -101,6 +115,20 @@ class Spotify:
                 return None
             a = max(hits, key=lambda x: alike(x["name"], title) + (alike(x["artists"][0]["name"], artist) if artist else 0))
             return f"the album {a['name']} by {a['artists'][0]['name']}", {"context_uri": a["uri"]}
+
+        # "Songs by Drake" and "Drake songs" mean the artist, "rap" and "music for studying" mean a playlist
+        m = re.match(rf"(?:some |any )?(?:{MUSIC_WORDS}|something|anything|stuff) (?:by|from) (.+)$", text)
+        who = m.group(1) if m else re.sub(rf"\s+{MUSIC_WORDS}$", "", text)
+        kind = all(w in KINDS for w in who.split())
+        if who != text and not kind:
+            hits = self._search(who, "artist")
+            best = max(hits, key=lambda x: alike(x["name"], who), default=None)
+            if best and alike(best["name"], who) > 0.8:
+                return best["name"], {"context_uri": best["uri"]}
+        if kind or re.search(r"\bplaylist$|^(?:music|songs|beats) (?:for|to)\b", text):
+            hits = self._search(text if kind and who == text else text.replace(" playlist", ""), "playlist")
+            if hits:
+                return f"the playlist {hits[0]['name']}", {"context_uri": hits[0]["uri"]}
 
         title, _, artist = text.rpartition(" by ") if " by " in text else (text, "", "")
         if not artist:
@@ -136,37 +164,76 @@ class Spotify:
         computers = [d for d in devices if d["type"] == "Computer"]
         return next((d for d in devices if d["is_active"]), (computers or devices or [None])[0])
 
-    def play(self, request, open_app):
-        try:
-            found = self.find(request)
-            if not found:
-                return f"I couldn't find {request} on Spotify."
-            name, body = found
+    def _ready(self, open_app):
+        """Something to play on. Opens Spotify if it is closed. None if it takes too long."""
+        device = self._device()
+        if device:
+            return device
+        open_app()
+        for _ in range(20):
+            time.sleep(1)
             device = self._device()
-            if not device:
-                open_app()
-                for _ in range(20):
-                    time.sleep(1)
-                    device = self._device()
-                    if device:
-                        time.sleep(1)
-                        break
-                else:
-                    return "I opened Spotify, but it isn't ready yet. Ask me again in a moment."
+            if device:
+                time.sleep(1)
+                return device
+        return None
+
+    def _press_play(self, device, body=None):
+        """Without a body, Spotify carries on with what was on before."""
+        r = self.call("PUT", "/me/player/play", params={"device_id": device["id"]}, json=body)
+        if r.status_code == 404:  # the player was asleep; wake it and retry once
+            self.call("PUT", "/me/player", json={"device_ids": [device["id"]], "play": False})
+            time.sleep(1.5)
             r = self.call("PUT", "/me/player/play", params={"device_id": device["id"]}, json=body)
-            if r.status_code == 404:  # the player was asleep; wake it and retry once
-                self.call("PUT", "/me/player", json={"device_ids": [device["id"]], "play": False})
-                time.sleep(1.5)
-                r = self.call("PUT", "/me/player/play", params={"device_id": device["id"]}, json=body)
-            if r.status_code >= 400:
-                print(f"  (spotify {r.status_code}: {r.text[:200]})", flush=True)
-                return "Spotify had trouble starting that."
-            return f"Playing {name}."
+        return r
+
+    def resume(self, open_app):
+        """"Play music": carry on with what was on last. If there is nothing, play what she played last."""
+        try:
+            now = self.call("GET", "/me/player")
+            if now.status_code == 200 and now.json().get("is_playing"):
+                return "It's already playing."
+            device = self._ready(open_app)
+            if not device:
+                return NOT_READY
+            try:
+                if self._press_play(device).status_code < 400:
+                    return "Playing your music."
+            except SpotifyError as e:
+                if str(e) != NOT_ALLOWED:
+                    raise
+            # Spotify says no when it has nothing to carry on with
+            last = self.saved.get("last")
+            return self._start(*last, open_app) if last else self.play(SOMETHING, open_app)
         except SpotifyError as e:
             return str(e)
         except (httpx.HTTPError, KeyError, ValueError) as e:
             print(f"  (spotify: {type(e).__name__}: {e})", flush=True)
             return "I couldn't reach Spotify."
+
+    def play(self, request, open_app):
+        try:
+            found = self.find(request)
+            if not found:
+                return f"I couldn't find {request} on Spotify."
+            return self._start(*found, open_app)
+        except SpotifyError as e:
+            return str(e)
+        except (httpx.HTTPError, KeyError, ValueError) as e:
+            print(f"  (spotify: {type(e).__name__}: {e})", flush=True)
+            return "I couldn't reach Spotify."
+
+    def _start(self, name, body, open_app):
+        device = self._ready(open_app)
+        if not device:
+            return NOT_READY
+        r = self._press_play(device, body)
+        if r.status_code >= 400:
+            print(f"  (spotify {r.status_code}: {r.text[:200]})", flush=True)
+            return "Spotify had trouble starting that."
+        self.saved["last"] = [name, body]
+        self._keep()
+        return f"Playing {name}."
 
 
 def login():

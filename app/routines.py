@@ -11,7 +11,7 @@ STARTERS = {
 # A new command can only start with one of these. That is how "open Discord and play Drake" is two
 # commands, while "open Word and Excel" and "play Salt and Pepper" stay in one piece.
 VERBS = (r"open|launch|start|pull up|bring up|go to|play|put on|pause|resume|unpause|stop|skip|next|mute|unmute|"
-         r"set|turn|crank|lower|raise|volume|google|search|check|tell me|what|lock|cancel")
+         r"set|turn|crank|lower|raise|increase|decrease|reduce|volume|google|search|check|tell me|what|lock|cancel")
 _BREAK = re.compile(rf"(?:\s*[,;.]\s*(?:and\s+)?(?:then\s+)?|\s+and\s+(?:then\s+|also\s+)?|\s+then\s+)(?=(?:{VERBS})\b)", re.I)
 
 
