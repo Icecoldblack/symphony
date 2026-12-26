@@ -42,6 +42,10 @@ FRAME = re.compile(r"\b(?:what's|what're|whats|what|is|are|be|do|does|did|i've|i
                    r"busy|free|doing|supposed|need|today's|tomorrow's|list|rundown|lined|left|else|know|let|want|wanna|quick|quickly|by|now)\b")
 MINE = re.compile(r"\b(?:my|the|our) (?:google |school |work |personal )?(?:calendar|calender|schedule|agenda)\b|\bwhat(?:'s| is) on (?:google )?calendar\b")
 CHANGE = re.compile(r"(?:open|launch|pull up|go to|add|put|create|make|set|schedule|book|mark|delete|remove|cancel|move|change|reschedule|connect|clear|share|sync|how (?:do|can|to|would|did))\b")
+TOMORROW_NEWS = re.compile(r"what(?:'s| is) (?:happening|going on|up|planned)")
+CONNECTED = re.compile(r"(?:do you have access|are you (?:connected|linked|hooked up)|can you (?:connect|get)|do you (?:know|use|see|have)|can you (?:access|use)|is|are you able to access) "
+                       r"(?:to )?(?:my |the )?(?:google )?calend[ae]r(?: (?:connected|linked|hooked up|working))?")
+BUSY = re.compile(r"when(?:'s| is| am| are)? (?:i |my )?(?:free|busy|available)(?: time)?")
 HAS = re.compile(r"(?:do i|don't i|will i) have (?:a |an |any |my |the )?(.+)|(?:is|are) (?:there|my) (?:a |an |any )?(.+)")
 BRIEF = re.compile(r"(?:(?:good )?morning|good (?:afternoon|evening)|(?:brief|update|catch) me(?: up)?|(?:(?:give|read|tell) me |what(?:'s| is) |start |do |run |play |i want |can i (?:get|have) )?(?:my |the |a )?"
                    r"(?:quick )?(?:(?:morning|daily|day|evening|nightly|today's|tomorrow's) )?(?:brief|briefing|rundown|run down|debrief|summary)(?: of (?:my|the) day)?)"
@@ -178,6 +182,9 @@ class Agenda:
         """Return what is being asked as a tuple, or None if it isn't about the calendar."""
         today = today or dt.date.today()
         s = s.replace("\u2019", "'").strip(" .?!")
+        s = re.sub(r"[ ,]+(?:please|for me|thanks|thank you)$", "", s)
+        if CONNECTED.fullmatch(s):
+            return ("connected",)
         s = re.sub(r"^(?:(?:can|could|will|would) you |please |hey |so |and |okay |ok |just )+(?!see\b|read\b|look\b|check\b|access\b)", "", s)
         if NEXT.fullmatch(s) or s in ("what's next", "what is next", "what's next for me"):
             return ("next",)
@@ -192,8 +199,8 @@ class Agenda:
                 rest = when[3]
             elif re.search(r"\bmy week\b", s):
                 when = self._when("week", today)
-            elif s.startswith(("what do i have", "what am i", "do i have")) and not re.search(r"calendar|schedule|agenda|coming up|going on|planned", s) and not at:
-                return None  # "what do I have" on its own is not clear enough
+            elif s.startswith(("what am i", "do i have")) and not re.search(r"calendar|schedule|agenda|coming up|going on|planned", s) and not at:
+                return None  # "what am I doing" on its own is not clear enough
             if re.sub(r"[ ,]+", "", FILLER.sub("", rest)):
                 return None  # there is more to it, like "what do I have to do to learn Python"
             first, last, name = when[:3] if when else (today, today, "today")
@@ -205,7 +212,7 @@ class Agenda:
 
     def _loose(self, s, today):
         """Catch the many other ways to ask, like "can you read my calendar and tell me what I got tomorrow"."""
-        if CHANGE.match(s):
+        if CHANGE.match(s) or re.match(r"who\b", s):
             return None
         at, rest = self._clock(s)
         when = self._when(rest, today)
@@ -214,8 +221,16 @@ class Agenda:
             return ("days", first, last, name, at, False)
         if not when and (m := re.search(r"\bmy (day|week)\b", s)) and not re.sub(r"[ ,.?!]+", "", FRAME.sub("", rest)):
             return ("days", *self._when("week" if m.group(1) == "week" else "today", today)[:3], at, False)
+        # "Calendar for Friday", "check calendar" or "what events do I have". The word alone means your Google Calendar
+        left = " ".join((when[3] if when else rest).split()).strip(" ,")
+        events = r"(?:events?|meetings?|appointments?|class(?:es)?|plans)"
+        if (re.search(r"(?<!\ba )\b(?:calend[ae]r|agenda)\b", s) or re.search(rf"\b{events} do i have\b|\bdo i have (?:any )?{events}\b", s)) \
+                and not re.sub(r"[ ,.?!]+", "", FRAME.sub("", left)):
+            return ("days", first, last, name, at, False)
         if not when:
             return None
+        if TOMORROW_NEWS.fullmatch(left) or BUSY.fullmatch(left):
+            return ("days", first, last, name, at, False)
         about_me = re.search(r"\b(?:i|i've|i'm|my|me|plans?|agenda|schedule|is there|are there|any (?:events?|meetings?|appointments?|class(?:es)?))\b", s)
         if about_me and not re.sub(r"[ ,.?!]+", "", FRAME.sub("", when[3])):
             return ("days", first, last, name, at, False)
@@ -238,6 +253,8 @@ class Agenda:
 
     def answer(self, asked, now):
         coming = [e for e in self.events if e["end"] > now]
+        if asked[0] == "connected":
+            return "Yes, I'm connected to your Google Calendar. Ask me what you have today, or tell me to add something."
         if asked[0] == "next":
             timed = [e for e in coming if not e["all_day"] and e["start"] > now]
             return f"Next up is {self._full(timed[0], now)}." if timed else f"There's nothing on your calendar for the next {AHEAD} days."

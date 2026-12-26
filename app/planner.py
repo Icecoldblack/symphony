@@ -42,7 +42,10 @@ EVENT = re.compile(rf"{MAKE}\b(.*?)\b(?:to|on|in|into|for)? ?{CAL}\b(.*)", re.I)
 EVENT_LAST = re.compile(rf"(.+?)[ ,.;]+(?:so |and )?(?:please |can you |could you |will you )*{MAKE} (?:that|it|this)(?: down)? (?:to|on|in|into) {CAL}", re.I)
 # "Create an event called X", "schedule a meeting with Y"
 NEW_EVENT = re.compile(rf"{MAKE} (?:a |an |another )?(?:new )?((?:event|appointment|meeting)\b.+)", re.I)
-SCHEDULE = re.compile(r"schedule (?!looks?\b|is\b|was\b)(.+)", re.I)
+SCHEDULE = re.compile(r"(?:schedule|block(?: off| out)?) (?!looks?\b|is\b|was\b)(.+)", re.I)
+# Changing or deleting, which she can't do
+ALTER = re.compile(r"(?:delete|remove|cancel|move|change|reschedule|clear|edit|push|take)\b(?=.*\b(?:calend[ae]r|events?|meetings?|appointments?|class|exam)\b).*|"
+                   r"(?:move|reschedule|push) .+ (?:to|back to|until|from) .*(?:\d|noon|" + "|".join(DAYS) + r"|tomorrow|today|tonight).*", re.I)
 SOUNDS_LIKE_IT = re.compile(rf"\b(?:remind me (?:to|about|on|at)|{MAKE} (?:me )?(?:a |an )?(?:calendar )?(?:reminder|event)|(?:to|on|in) {CAL})\b", re.I)
 UNDO = re.compile(r"(?:undo|undo that|undo it|take that off(?: my calendar)?|(?:cancel|delete|remove) (?:that|it|that (?:reminder|event)|the (?:reminder|event)))", re.I)
 CLOCK = re.compile(r"\b(?:(?:at|around|by) )?(\d{1,2})(?::(\d\d))? ?([ap])\.?m\b\.?|\b(?:at|around|by) (\d{1,2})(?::(\d\d))?(?! ?(?:st|nd|rd|th|minutes?|hours?|days?|people|percent)\b)(?:\b| o'?clock)|"
@@ -159,6 +162,13 @@ class Planner:
         if (m := SCHEDULE.fullmatch(s)) and re.search(r"\b(?:for|on|at)\b", s, re.I) and find_day(m.group(1), now.date())[0]:
             return m.group(1), False
         return None
+
+    def change(self, s):
+        """"Take gym off my calendar". She can't, so she opens it for you instead of only saying no."""
+        if not ALTER.fullmatch(s):
+            return None
+        self.open_url("https://calendar.google.com")
+        return "I can add to your Google Calendar, but I can't change or delete what's on it. I opened it so you can."
 
     @staticmethod
     def missed(s):

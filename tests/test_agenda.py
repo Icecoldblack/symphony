@@ -76,7 +76,7 @@ def test_answers(ask, said, reply):
 
 
 @pytest.mark.parametrize("said", [
-    "What do I have to do to learn Python?", "What do I have?", "What is a calendar?", "Do I have anything to worry about?",
+    "What do I have to do to learn Python?", "What is a calendar?", "Do I have anything to worry about?",
     "What time is it?", "When is it?", "Read me a story.", "What's my name?", "Am I free to use this code?", "What's the weather this week?",
 ])
 def test_other_questions_are_left_alone(ask, said):
