@@ -22,8 +22,10 @@ from agenda import Agenda
 from meetings import Meetings
 from memory import Memory
 from planner import Planner
+from projects import Projects
 from routines import Routines, split_steps
 from settings import CITY, WINDOWS
+from wording import NEXT_SONG, STOP_MUSIC, volume, wanted_song, wants_music
 
 SITES = {
     "youtube": "https://www.youtube.com", "google": "https://www.google.com",
@@ -87,6 +89,7 @@ class Skills:
         self.popup, self.apps, self.timers = popup, {}, []
         self.memory, self.routines, self.agenda = Memory(), Routines(), Agenda()
         self.planner = Planner(self.agenda, lambda url: self._url(url))
+        self.projects, self.which = Projects(), (0.0, [])  # which holds the names while she asks "which one?"
         self.meetings = Meetings(popup, self.agenda, self._open_file)
         self.tell = None  # set by the main loop, so a routine can say something before it is finished
         threading.Thread(target=self._load_apps, daemon=True).start()
@@ -127,14 +130,20 @@ class Skills:
                 return min(found, key=len)
         return None
 
-    def _open(self, target):
-        """Open one thing by name. Returns what was opened, or None."""
+    def _open(self, target, guess=True):
+        """Open one thing by name. Returns what was opened, or None. guess allows only part of a project's name."""
         name = re.sub(r"^(the|my|up)\s+", "", clean(target))
         name = re.sub(r"\s+(app|application|website|for me|please|now)$", "", name)
         name = ALIASES.get(name, name)
+        dotted = re.sub(r"\s+dot\s+", ".", target.lower()).strip(" .!?")
+        is_site = re.fullmatch(r"(www\.)?[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|org|net|edu|gov|io|ai|dev|app|co)", dotted)
         if name in SYSTEM_APPS:
             self._run(*SYSTEM_APPS[name])
             return name
+        # A project with exactly this name goes before an app that only sounds a bit like it
+        project = None if name in self.apps or name in SITES or is_site else self.projects.exact(name) or self.projects.exact(target)
+        if project:
+            return self.projects.open(project, self._run)
         app = self._find_app(name)
         if app:
             self._run("explorer.exe", "shell:AppsFolder\\" + self.apps[app])
@@ -142,11 +151,11 @@ class Skills:
         if name in SITES:
             self._url(SITES[name])
             return name
-        dotted = re.sub(r"\s+dot\s+", ".", target.lower()).strip(" .!?")
-        if re.fullmatch(r"(www\.)?[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|org|net|edu|gov|io|ai|dev|app|co)", dotted):
+        if is_site:
             self._url("https://" + dotted)
             return dotted
-        return None
+        fits = self.projects.find(name) if guess else []
+        return self.projects.open(fits[0], self._run) if len(fits) == 1 else None
 
     # ---- timers ----
     def due(self):
@@ -271,9 +280,9 @@ class Skills:
         """Return what to say if this is a direct command, otherwise None."""
         s = self.tidy(said)
         taken = lambda name: phrases.is_goodbye(name) or phrases.is_shutdown(name) or self._understands(name)
-        return self._about_her(s) or self.meetings.handle(self.tidy(said, lower=False)) or self.routines.edit(s, self._understands, taken) or self.memory.handle(s, said) \
+        return self._about_her(s) or self._which_project(s) or self.meetings.handle(self.tidy(said, lower=False)) or self.routines.edit(s, self._understands, taken) or self.memory.handle(s, said) \
             or self.planner.handle(self.tidy(said, lower=False)) or self._routine(s) or self.agenda.brief(s, self.weather, phrases.OWNER) or self._several(s) or self._one(s) \
-            or self.planner.missed(s)
+            or self.planner.change(s) or self.planner.missed(s)
 
     def _one(self, said):
         """Do a single command.
@@ -288,7 +297,7 @@ class Skills:
             s = "open spotify"
 
         for command in (self._open_spotify, self._timer, self._clock, self.agenda.handle, self._sound,
-                        self._lock, self._youtube, self._play_song, self._google, self._open_things):
+                        self._lock, self._youtube, self._play_song, self._google, self._open_project, self._open_things):
             reply = command(s)
             if reply:
                 return reply
@@ -304,7 +313,7 @@ class Skills:
         trial.timers, trial.spotify = list(self.timers), None
         trial.agenda = type("Quick", (), {"handle": lambda _, s: "ok" if self.agenda.understand(s) else None})()
         reply = trial._one(step)
-        return bool(reply) and not reply.startswith("I couldn't find an app")
+        return bool(reply) and not reply.startswith(("I couldn't find a", "Which one?"))
 
     def _several(self, s):
         """"Open Discord, set the volume to 40 and play Drake" is three commands."""
@@ -383,17 +392,29 @@ class Skills:
 
         The numbers are Windows key codes: 173 mute, 174 down, 175 up, 176 next, 177 back, 179 play or pause.
         """
-        m = re.search(r"(?:volume|sound)\s+(?:to|at)\s+(\d+)", s)
-        if m:
-            v = min(100, int(m.group(1)))
-            # Each key press is 2 percent, so go all the way down first and then count up
-            self.popup.send("KEYS", "174 50")
-            self.popup.send("KEYS", f"175 {round(v / 2)}")
-            return f"Volume set to about {v} percent."
+        s = re.sub(r"\s+(please|for me|right now|now|thanks|thank you)$", "", s)
+        change = volume(s)
+        if change:
+            # Each key press is 2 percent. To set it, go all the way down first and then count up
+            if change[0] == "set":
+                self.popup.send("KEYS", "174 50")
+                if change[1]:
+                    self.popup.send("KEYS", f"175 {round(change[1] / 2)}")
+                return f"Volume set to about {change[1]} percent."
+            if change[0] == "mute":
+                self.popup.send("KEYS", "173 1")
+                return "Okay."
+            self.popup.send("KEYS", f"{175 if change[0] == 'up' else 174} {max(1, round(change[1] / 2))}")
+            return f"Turned it {change[0]}."
+        if STOP_MUSIC.fullmatch(s):
+            self.popup.send("KEYS", "179 1")
+            return "Okay."
+        if NEXT_SONG.fullmatch(s):
+            self.popup.send("KEYS", "176 1")
+            return "Skipping."
+        if wants_music(s):
+            return self._any_music()
         for pattern, key, times, reply in (
-            (r"(turn|crank) (it|the (volume|music|sound)|the volume) up|turn up the (volume|music|sound)|volume up|louder|raise the volume", 175, 5, "Turned it up."),
-            (r"turn (it|the (volume|music|sound)) down|turn down the (volume|music|sound)|volume down|quieter|lower the volume", 174, 5, "Turned it down."),
-            (r"(un)?mute( (it|the (sound|volume|computer|laptop)|my (computer|laptop)))?", 173, 1, "Okay."),
             (r"(next|skip)( (this|the|that))?( (song|track|one))?|(hit |press )(next|skip)|skip it|play the next (song|track)", 176, 1, "Skipping."),
             (r"(previous|last) (song|track)|go back a (song|track)|play the (previous|last) (song|track)", 177, 1, "Going back."),
             (r"(hit |press |click )?(the )?(play|pause|resume|unpause)( button)?( on spotify)?|"
@@ -405,6 +426,13 @@ class Skills:
                 self.popup.send("KEYS", f"{key} {times}")
                 return reply
         return None
+
+    def _any_music(self):
+        """"Play music", without saying which. Spotify carries on with whatever you had on last."""
+        if self.spotify:
+            return self.spotify.resume(lambda: self._open("spotify"))
+        self._open("spotify")
+        return "Opening Spotify. Press play on what you want, or tell me a song."
 
     def _lock(self, s):
         """Lock the screen."""
@@ -427,6 +455,11 @@ class Skills:
 
     def _play_song(self, s):
         """Play a chosen song, artist or album on Spotify."""
+        if wanted := wanted_song(re.sub(r"\s+(?:please|for me)$", "", s)):
+            s = "play " + wanted
+        if re.fullmatch(r"(?:play|put on|open|shuffle|start) (?:my |the )?(?:liked|saved|favou?rite) (?:songs|music|playlist)(?: on spotify)?", s):
+            self._url("spotify:collection:tracks")  # Spotify doesn't let her press play on these
+            return "Here are your liked songs. Press play on Spotify."
         m = re.match(r"(?:play|put on|search spotify for|start playing)\s+(?:me )?(?:the song |some |a song called )?(.+?)(?:\s+(?:on|in|from) spotify)?$", s)
         if m and not re.search(r"\b(game|games|with me|trivia|chess|a role|devil's advocate|along)\b", s):
             if self.spotify:
@@ -443,22 +476,63 @@ class Skills:
             return f"Here's what Google has for {m.group(1)}."
         return None
 
+    def _open_project(self, s):
+        """"Open the Sanctum project", "open Sanctum in VS Code" or "let's work on Sanctum".
+
+        Just "open Sanctum" works too, and is handled with the apps in _open.
+        """
+        m = re.fullmatch(r"(?:open up|open|launch|start|pull up|bring up|go to|load)\s+(?:(?:the |my )?project (?:called |named )?(.+)|"
+                         r"(.+?) (?:project|repo|repository|codebase|(?:folder )?(?:in|with|on) (?:vs ?code|visual studio code)))", s)
+        work = re.fullmatch(r"(?:let's |i want to |i'm going to |time to )?(?:start |keep |get back to )?(?:work|working|code|coding) on (.+?)(?: project)?", s)
+        if not m and not work:
+            return None
+        m = None if work else m  # "start working on the Sanctum project" fits both
+        name = re.sub(r"^(?:the|my|our)\s+", "", (m.group(1) or m.group(2)) if m else work.group(1))
+        name = re.sub(r"\s+(?:project|repo|folder)$", "", name)
+        fits = self.projects.find(name, sure=bool(m))
+        if len(fits) == 1:
+            return f"Opening {self.projects.open(fits[0], self._run)}."
+        if fits:
+            return self._ask_which(fits)
+        return f"I couldn't find a project called {name}." if m else None  # "work on my essay" is just talk
+
+    def _ask_which(self, names):
+        self.which = (time.time(), names)
+        shown = names[:4]
+        return f"Which one? I found {', '.join(shown[:-1])} and {shown[-1]}" + (f", plus {len(names) - 4} more." if len(names) > 4 else ".")
+
+    def _which_project(self, s):
+        """The answer to "which one?". Anything that isn't one of the names is treated as something new."""
+        (asked, names), self.which = self.which, (0.0, [])
+        if time.time() - asked > 60:
+            return None
+        s = re.sub(r"^(?:(?:open|the|my|i meant|i mean|it's)\s+)+|\s+(?:one|project|please)$", "", s)
+        order = {"first": 0, "second": 1, "third": 2, "fourth": 3}.get(s)
+        fits = [names[order]] if order is not None and order < len(names) else self.projects.find(s, names)
+        if len(fits) == 1:
+            return f"Opening {self.projects.open(fits[0], self._run)}."
+        return self._ask_which(fits) if fits else None
+
     def _open_things(self, s):
         """Open one or more apps or websites by name."""
         m = re.match(r"(open up|open|launch|start|pull up|bring up|go to)\s+(.+)$", s)
         if m:
-            opened = self._open(m.group(2))
+            guess = m.group(1) in ("open", "open up", "launch", "pull up")  # "go to class" is not about a project
+            opened = self._open(m.group(2), guess)
             if opened:
                 return f"Opening {self._pretty(opened)}."
             parts = re.split(r",?\s+and\s+|,\s*", m.group(2))
             if len(parts) > 1:
-                got = [(p, self._open(p)) for p in parts]
+                got = [(p, self._open(p, guess)) for p in parts]
                 ok = [self._pretty(o) for _, o in got if o]
                 bad = [p for p, o in got if not o]
                 if ok:
                     return f"Opening {' and '.join(ok)}." + (f" I couldn't find {' or '.join(bad)}." if bad else "")
+            fits = self.projects.find(m.group(2)) if guess else []
+            if len(fits) > 1:
+                return self._ask_which(fits)
             if m.group(1) in ("open", "open up", "launch"):
-                return f"I couldn't find an app or site called {m.group(2)}."
+                return f"I couldn't find an app, site or project called {m.group(2)}."
         return None
 
     @staticmethod
@@ -470,4 +544,4 @@ class Skills:
     def _pretty(name):
         special = {"visual studio code": "VS Code", "youtube": "YouTube", "github": "GitHub", "chatgpt": "ChatGPT",
                    "linkedin": "LinkedIn", "tiktok": "TikTok", "leetcode": "LeetCode", "gmail": "Gmail"}
-        return special.get(name, name if "." in name else name.title())
+        return special.get(name, name if "." in name or re.search(r" in (VS Code|File Explorer)", name) else name.title())

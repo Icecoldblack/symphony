@@ -28,6 +28,7 @@ def skills(monkeypatch, tmp_path):
     monkeypatch.setattr(Skills, "_load_apps", lambda self: None)
     monkeypatch.setattr("memory.HOME", tmp_path)
     monkeypatch.setattr("routines.HOME", tmp_path)
+    monkeypatch.setattr("projects.HOME", tmp_path)
     monkeypatch.setattr("agenda.SAVED", tmp_path / "calendar.json")
     monkeypatch.setattr("meetings.STILL_ON", tmp_path / "meeting.json")
     monkeypatch.setattr("meetings.Meetings.folder", staticmethod(lambda: tmp_path / "Symphony Notes"))

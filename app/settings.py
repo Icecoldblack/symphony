@@ -16,6 +16,11 @@ MEMORY = 12              # how many past messages she can see in one chat
 MAX_ANSWER_TOKENS = 220  # keeps spoken answers short
 SHORTCUT = "Ctrl+Alt+Y"  # wakes her up from the keyboard. Setup can change it
 
+# Where she looks for coding projects, starting from your Windows home folder. "." is the home folder itself
+PROJECT_PLACES = [".", "Desktop", "Documents", "Projects", "Code", "dev", "repos", "source/repos", "GitHub", "Documents/GitHub",
+                  "IdeaProjects", "PycharmProjects", "WebstormProjects", "AndroidStudioProjects",
+                  "OneDrive*/Desktop", "OneDrive*/Documents", "OneDrive*/Documents/GitHub"]
+
 # Where her files live inside Linux
 HOME = Path.home() / ".symphony"
 WINDOWS = Path("/mnt/c/Windows")
