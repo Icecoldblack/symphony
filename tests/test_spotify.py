@@ -40,6 +40,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if "devices" in self.path:
             return self.reply(200, {"devices": self.server.devices})
+        if self.path.startswith("/me/playlists"):
+            return self.reply(200, {"items": [None] + [{"name": n, "uri": "spotify:playlist:" + n} for n in self.server.mine]})
+        if self.path.startswith("/me/tracks"):
+            return self.reply(200, {"items": [{"track": {"uri": "spotify:track:liked"}}] if "offset=0" in self.path else []})
         if self.path == "/me/player":
             return self.reply(200, {"is_playing": True}) if self.server.playing else self.reply(204)
         q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
@@ -51,6 +55,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.reply(200, {q["type"] + "s": {"items": items}})
 
     def do_PUT(self):
+        if "shuffle" in self.path:
+            self.server.shuffled.append("state=true" in self.path)
+            return self.reply(204)
         data = json.loads(self.body()) if int(self.headers.get("content-length") or 0) else None
         if not self.server.premium:
             return self.reply(403, {"error": {"reason": "PREMIUM_REQUIRED"}})
@@ -65,6 +72,7 @@ def server(monkeypatch, tmp_path):
     s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     s.devices = [{"id": "PC", "type": "Computer", "is_active": False, "is_restricted": False}]
     s.premium, s.played, s.refreshed, s.playing, s.can_resume = True, [], 0, False, True
+    s.mine, s.shuffled = ["Gym \U0001f525 2026", "late night drives", "Drake", "Church"], []
     threading.Thread(target=s.serve_forever, daemon=True).start()
     address = f"http://127.0.0.1:{s.server_port}"
     monkeypatch.setattr(spotify, "API", address)
@@ -136,3 +144,47 @@ def test_play_music_without_premium(server):
                                          ("music for studying", "the playlist Music For Studying Mix"), ("off the wall", "Off the Wall by Michael Jackson")])
 def test_artists_kinds_and_songs(server, asked, name):
     assert spotify.Spotify.load().play(asked, None) == f"Playing {name}."
+
+
+@pytest.fixture
+def mine(server):
+    """Signed in again, so she can see your playlists."""
+    sp = spotify.Spotify.load()
+    sp.saved["scope"] = spotify.SCOPES
+    return sp
+
+
+GYM = "Playing your playlist Gym \U0001f525 2026."
+
+
+@pytest.mark.parametrize("asked, reply", [
+    ("my gym playlist", GYM), ("the gym playlist", GYM), ("playlist gym", GYM), ("my playlist called gym", GYM), ("the playlist late night drive", "Playing your playlist late night drives."),
+    ("my latenight drives playlist", "Playing your playlist late night drives."), ("late night drives", "Playing your playlist late night drives."), ("drake", "Playing your playlist Drake."),
+    ("jazz playlist", "Playing the playlist Jazz Mix."), ("the playlist rap caviar", "Playing the playlist Rap Caviar Mix."), ("off the wall", "Playing Off the Wall by Michael Jackson."),
+    ("my liked songs", "Playing your liked songs."), ("my favorites", "Playing your liked songs.")])
+def test_your_own_playlists(mine, asked, reply):
+    assert mine.play(asked, None) == reply
+
+
+def test_your_playlist_really_starts(mine, server):
+    mine.play("my gym playlist", None, shuffle=True)
+    mine.play("my liked songs", None)
+    assert server.played == [{"context_uri": "spotify:playlist:Gym \U0001f525 2026"}, {"uris": ["spotify:track:liked"]}] and server.shuffled == [True]
+
+
+def test_a_playlist_you_do_not_have_is_not_swapped_for_a_random_song(mine, server):
+    reply = mine.play("my cooking playlist", None)
+    assert reply.startswith("I couldn't find a playlist of yours called cooking. You have Gym") and not server.played
+
+
+def test_which_playlist(mine):
+    assert mine.play("my playlist", None).startswith("Which one? You have Gym")
+    assert mine.picked("the gym one") and mine.play("the gym one", None) == GYM
+    assert not mine.picked("gym")  # already answered
+    assert "late night drives" in mine.list_playlists() and mine.picked("church") and not mine.picked("what's the weather")
+
+
+def test_old_sign_in_says_what_to_do(server):
+    old = spotify.Spotify.load()
+    assert old.play("my gym playlist", None) == old.play("my liked songs", None) == old.list_playlists() == spotify.SIGN_IN_AGAIN
+    assert not server.played and old.play("off the wall", None).startswith("Playing Off")  # everything else still works

@@ -25,6 +25,7 @@ from planner import Planner
 from projects import Projects
 from routines import Routines, split_steps
 from settings import CITY, WINDOWS
+from spotify import LIKED, Spotify
 from wording import NEXT_SONG, STOP_MUSIC, volume, wanted_song, wants_music
 
 SITES = {
@@ -81,11 +82,7 @@ def open_url(url):
 
 class Skills:
     def __init__(self, popup):
-        try:
-            from spotify import Spotify
-            self.spotify = Spotify.load()
-        except ImportError:
-            self.spotify = None
+        self.spotify = Spotify.load()
         self.popup, self.apps, self.timers = popup, {}, []
         self.memory, self.routines, self.agenda = Memory(), Routines(), Agenda()
         self.planner = Planner(self.agenda, lambda url: self._url(url))
@@ -296,7 +293,7 @@ class Skills:
         if re.fullmatch(r"(start|launch)( up)? spotify", s):
             s = "open spotify"
 
-        for command in (self._open_spotify, self._timer, self._clock, self.agenda.handle, self._sound,
+        for command in (self._open_spotify, self._timer, self._clock, self.agenda.handle, self._playlists, self._sound,
                         self._lock, self._youtube, self._play_song, self._google, self._open_project, self._open_things):
             reply = command(s)
             if reply:
@@ -426,6 +423,21 @@ class Skills:
                 self.popup.send("KEYS", f"{key} {times}")
                 return reply
         return None
+
+    def _playlists(self, s):
+        """Your own playlists, your liked songs and shuffle. These need Spotify to be connected."""
+        if not self.spotify:
+            return None
+        s = re.sub(r"\s+(please|for me|now|on spotify|from spotify)$", "", s)
+        start = lambda: self._open("spotify")
+        if re.fullmatch(r"(?:(?:what|which)(?: spotify)? playlists? (?:do i have|have i got|are there)|(?:what are|list|show me|tell me|name|read)(?: me)?(?: all)? my (?:spotify )?playlists)", s):
+            return self.spotify.list_playlists()
+        if m := re.fullmatch(r"(?:turn |put |switch )?(?:(?P<a>on|off) shuffle|shuffle (?P<b>on|off))|(?P<c>shuffle)(?: (?:it|this|that|(?:the |my )?(?:music|songs?)))?|(?P<d>(?:stop|no) (?:shuffle|shuffling))", s):
+            return self.spotify.shuffle(not m.group("d") and "off" not in (m.group("a"), m.group("b")))
+        m = re.fullmatch(r"(?:play|put on|start|open|turn on|begin|go to|pull up|throw on|i want to hear|i want to listen to|(?P<mix>shuffle|mix)) (?:me )?(?:something from |some of |music from |songs from )?(.+?)(?P<also> on shuffle| shuffled)?", s)
+        if m and (re.search(r"\bplaylists?\b", m.group(2)) or LIKED.fullmatch(m.group(2)) or m.group("mix") or m.group("also")):
+            return self.spotify.play(m.group(2), start, shuffle=bool(m.group("mix") or m.group("also")))
+        return self.spotify.play(s, start) if self.spotify.picked(s) else None
 
     def _any_music(self):
         """"Play music", without saying which. Spotify carries on with whatever you had on last."""

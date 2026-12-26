@@ -27,7 +27,8 @@ SAVED = HOME / "spotify.json"
 API, ACCOUNTS = "https://api.spotify.com/v1", "https://accounts.spotify.com"
 PORT = 8898
 REDIRECT = f"http://127.0.0.1:{PORT}/callback"
-SCOPES = "user-read-playback-state user-modify-playback-state"
+SCOPES = "user-read-playback-state user-modify-playback-state playlist-read-private playlist-read-collaborative user-library-read"
+SIGN_IN_AGAIN = "I can't see your own playlists yet. Run setup again, pick 2, and sign in to Spotify once more."
 NOT_READY = "I opened Spotify, but it isn't ready yet. Ask me again in a moment."
 NOT_ALLOWED = "Spotify wouldn't let me do that."
 EXPIRED = "Your Spotify sign in ran out. Run Setup Symphony again and pick 2."
@@ -39,6 +40,10 @@ KINDS = set("""rap hip hop hiphop r&b rnb jazz pop rock country gospel lofi lo-f
     old new school throwback throwbacks driving morning christmas holiday summer winter coding cooking cleaning running piano instrumental acoustic dance 80s 90s 2000s
     and the for to a good best top hits vibe vibes beats""".split())
 MUSIC_WORDS = r"(?:music|songs?|tunes|playlist|mix|vibes|beats|radio)"
+# "My gym playlist", "playlist gym", "the playlist called gym" or just "my playlist"
+PLAYLIST = re.compile(r"(?:one of )?(?:my |the |a )?(?:spotify )?playlists?(?: (?:called |named )?(?P<a>.+))?|(?:one of )?(?:my |the |a )?(?P<b>.+?) playlist")
+ANSWER = re.compile(r"^(?:the|play|my)\s+|\s+(?:one|playlist|please)$")  # what is around the name in "the gym one"
+LIKED = re.compile(r"(?:(?:my|the) )?(?:(?:liked|saved|favou?rite)(?: songs?| music| tracks?| playlist)|(?:likes|favou?rites))|(?:the )?(?:songs|music) (?:that )?i(?:'ve)? liked?|songs i saved")
 SOMETHING = "lofi beats"  # what she plays for "play music" if you have never played anything
 
 
@@ -60,6 +65,8 @@ def alike(a, b):
 class Spotify:
     def __init__(self, saved):
         self.saved = saved
+        self.mine, self.mine_at = [], 0.0  # your playlists as (name, address), and when they were read
+        self.asked = 0.0                   # when she asked which playlist you want
         self.http = httpx.Client(timeout=10)
 
     @classmethod
@@ -70,7 +77,7 @@ class Spotify:
             return None
 
     def save(self, token):
-        self.saved.update(access=token["access_token"], expires=time.time() + token["expires_in"] - 60,
+        self.saved.update(scope=token.get("scope") or self.saved.get("scope", ""), access=token["access_token"], expires=time.time() + token["expires_in"] - 60,
                           refresh=token.get("refresh_token") or self.saved.get("refresh"))
         self._keep()
 
@@ -104,9 +111,105 @@ class Spotify:
         r.raise_for_status()
         return [x for x in r.json().get(kind + "s", {}).get("items", []) if x]
 
+    def playlists(self):
+        """The names of your own playlists and the ones you saved. None if the sign in doesn't allow it yet."""
+        if "playlist-read-private" not in self.saved.get("scope", ""):
+            return None
+        if time.time() - self.mine_at > 300:
+            found, start = [], 0
+            while start < 400:
+                r = self.call("GET", "/me/playlists", params={"limit": 50, "offset": start})
+                r.raise_for_status()
+                page = r.json().get("items") or []
+                found += [(p["name"], p["uri"]) for p in page if p and p.get("name")]
+                if len(page) < 50:
+                    break
+                start += 50
+            self.mine, self.mine_at = found, time.time()
+        return self.mine
+
+    def my_playlist(self, name, sure):
+        """Your playlist with this name, or None. sure means you said it is a playlist, so close is good enough."""
+        want, best, top = norm(name), None, 0.0
+        for title, uri in self.playlists() or ():
+            has = norm(title)
+            if not has or not want:
+                continue
+            score = max(alike(title, name), alike(title.replace(" ", ""), name.replace(" ", "")))
+            if sure and set(want.split()) <= set(has.split()):
+                score = max(score, 0.9 + 0.05 * len(want) / len(has))  # "gym" is enough for "Gym 2026"
+            if score > top:
+                best, top = (title, uri), score
+        return best if top >= (0.7 if sure else 0.93) else None
+
+    def _names(self):
+        names = [n for n, _ in self.playlists() or ()]
+        shown = ", ".join(names[:6])
+        return f"{shown}, and {len(names) - 6} more" if len(names) > 6 else shown
+
+    def list_playlists(self):
+        """Answers "what playlists do I have"."""
+        try:
+            if self.playlists() is None:
+                return SIGN_IN_AGAIN
+            self.asked = time.time()
+            return f"You have {self._names()}. Say one and I'll play it." if self.mine else "You don't have any playlists on Spotify yet."
+        except (SpotifyError, httpx.HTTPError, KeyError, ValueError) as e:
+            print(f"  (spotify: {type(e).__name__}: {e})", flush=True)
+            return str(e) if isinstance(e, SpotifyError) else "I couldn't reach Spotify."
+
+    def picked(self, s):
+        """After she named your playlists, just saying one is enough."""
+        if time.time() - self.asked > 60:
+            return False
+        try:
+            return bool(self.my_playlist(ANSWER.sub("", s), sure=True))
+        except (SpotifyError, httpx.HTTPError, KeyError, ValueError):
+            return False
+
+    def _own(self, text):
+        """Your own playlists and liked songs. Returns something to play, or None if it isn't about those."""
+        if LIKED.fullmatch(text):
+            if "user-library-read" not in self.saved.get("scope", ""):
+                raise SpotifyError(SIGN_IN_AGAIN)
+            songs = []
+            for start in (0, 50):
+                r = self.call("GET", "/me/tracks", params={"limit": 50, "offset": start})
+                r.raise_for_status()
+                songs += [i["track"]["uri"] for i in r.json().get("items") or [] if i.get("track")]
+            if not songs:
+                raise SpotifyError("You don't have any liked songs yet.")
+            return "your liked songs", {"uris": songs}
+        m = PLAYLIST.fullmatch(text)
+        said = bool(m) or time.time() - self.asked < 60
+        name = (m.group("a") or m.group("b") or "") if m else ANSWER.sub("", text) if said else text
+        yours = bool(m) and bool(re.match(r"(?:one of )?my\b", text))
+        if m and self.playlists() is None and (yours or not name):
+            raise SpotifyError(SIGN_IN_AGAIN)
+        if not name:
+            self.asked = time.time()
+            raise SpotifyError(f"Which one? You have {self._names()}." if self.mine else "You don't have any playlists on Spotify yet.")
+        try:
+            found = self.my_playlist(name, sure=said)
+        except (SpotifyError, httpx.HTTPError):
+            if m:
+                raise
+            found = None  # a song by name should still play if your playlists can't be read
+        if found:
+            self.asked = 0.0
+            return f"your playlist {found[0]}", {"context_uri": found[1]}
+        if yours:
+            self.asked = time.time()
+            raise SpotifyError(f"I couldn't find a playlist of yours called {name}." + (f" You have {self._names()}." if self.mine else ""))
+        return None
+
     def find(self, request):
         """Return (what to call it, playback body) or None."""
         text = request.strip()
+        if own := self._own(text):
+            return own
+        # "The playlist RapCaviar" isn't one of yours, so look for it on the rest of Spotify
+        text = re.sub(r"^(?:the |a )?playlist (?:called |named )?(.+)$", r"\1 playlist", text)
         m = re.match(r"(?:the )?album (.+)$", text)
         if m:
             title, _, artist = m.group(1).partition(" by ")
@@ -187,6 +290,14 @@ class Spotify:
             r = self.call("PUT", "/me/player/play", params={"device_id": device["id"]}, json=body)
         return r
 
+    def shuffle(self, on, device=None):
+        """Turn shuffle on or off."""
+        try:
+            self.call("PUT", "/me/player/shuffle", params={"state": "true" if on else "false", **({"device_id": device["id"]} if device else {})})
+            return f"Shuffle is {'on' if on else 'off'}."
+        except (SpotifyError, httpx.HTTPError) as e:
+            return str(e) if isinstance(e, SpotifyError) else "I couldn't reach Spotify."
+
     def resume(self, open_app):
         """"Play music": carry on with what was on last. If there is nothing, play what she played last."""
         try:
@@ -211,19 +322,19 @@ class Spotify:
             print(f"  (spotify: {type(e).__name__}: {e})", flush=True)
             return "I couldn't reach Spotify."
 
-    def play(self, request, open_app):
+    def play(self, request, open_app, shuffle=False):
         try:
             found = self.find(request)
             if not found:
                 return f"I couldn't find {request} on Spotify."
-            return self._start(*found, open_app)
+            return self._start(*found, open_app, shuffle)
         except SpotifyError as e:
             return str(e)
         except (httpx.HTTPError, KeyError, ValueError) as e:
             print(f"  (spotify: {type(e).__name__}: {e})", flush=True)
             return "I couldn't reach Spotify."
 
-    def _start(self, name, body, open_app):
+    def _start(self, name, body, open_app, shuffle=False):
         device = self._ready(open_app)
         if not device:
             return NOT_READY
@@ -231,6 +342,8 @@ class Spotify:
         if r.status_code >= 400:
             print(f"  (spotify {r.status_code}: {r.text[:200]})", flush=True)
             return "Spotify had trouble starting that."
+        if shuffle:
+            self.shuffle(True, device)
         self.saved["last"] = [name, body]
         self._keep()
         return f"Playing {name}."
@@ -307,7 +420,7 @@ def login():
     if r.status_code != 200:
         print(f"STOPPED: Spotify refused the sign in: {r.text[:200]}", flush=True)
         return 1
-    s = Spotify({"client_id": client})
+    s = Spotify({"client_id": client, **({"last": old["last"]} if old.get("last") else {})})
     s.save(r.json())
     try:
         found = s.find("off the wall by michael jackson")
@@ -315,6 +428,10 @@ def login():
         print(f"Signed in, but a test search failed: {e}", flush=True)
         return 1
     print(f"\nConnected to Spotify. Test search found: {found and found[0]}", flush=True)
+    try:
+        print(f"She can see {len(s.playlists() or [])} of your playlists.", flush=True)
+    except (SpotifyError, httpx.HTTPError, KeyError, ValueError) as e:
+        print(f"She could not read your playlists: {e}", flush=True)
     return 0
 
 

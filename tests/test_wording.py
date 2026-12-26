@@ -8,8 +8,17 @@ from wording import volume
 
 class Spotify:
     """Says what it was asked to do."""
-    def play(self, request, open_app):
-        return f"song: {request}"
+    def play(self, request, open_app, shuffle=False):
+        return f"{'shuffled' if shuffle else 'song'}: {request}"
+
+    def shuffle(self, on):
+        return f"shuffle {on}"
+
+    def list_playlists(self):
+        return "your playlists"
+
+    def picked(self, s):
+        return False
 
     def resume(self, open_app):
         return "any music"
@@ -88,3 +97,12 @@ def test_in_a_routine(her):
     assert her.handle("When I say party time, open Discord, increase the volume and play music.") == "Saved. Say party time and I'll open discord, increase the volume and play music."
     her.handle("Party time.")
     assert her.popup.sent == [("KEYS", "175 5")] and "Discord" in her.ran[-1]
+
+
+@pytest.mark.parametrize("said, reply", [
+    ("Play my gym playlist.", "song: my gym playlist"), ("Open my gym playlist.", "song: my gym playlist"), ("Can you put on the playlist gym?", "song: the playlist gym"),
+    ("Play my playlist.", "song: my playlist"), ("Play one of my playlists.", "song: one of my playlists"), ("Play some of my liked songs.", "song: my liked songs"),
+    ("Shuffle my gym playlist.", "shuffled: my gym playlist"), ("Play my gym playlist on shuffle.", "shuffled: my gym playlist"), ("Play my playlist called late night.", "song: my playlist called late night"),
+    ("Turn on shuffle.", "shuffle True"), ("Shuffle my music.", "shuffle True"), ("Shuffle off.", "shuffle False"), ("What playlists do I have?", "your playlists"), ("List my playlists.", "your playlists")])
+def test_playlists(her, said, reply):
+    assert her.handle(said) == reply
