@@ -59,6 +59,7 @@ to that file with `git checkout Setup-Symphony.bat` before you commit.
 | Google Calendar | `app/agenda.py`, `app/planner.py` |
 | Hearing and voice | `app/wakeword.py`, `app/voiceid.py`, `app/speech.py` |
 | The popup | `windows/popup.ps1` |
+| Keyboard shortcut | `app/shortcut.py`, `windows/popup.ps1` |
 | The setup | `installer/` |
 
 ## Ideas to work on

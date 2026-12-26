@@ -5,7 +5,8 @@
 *The white bubbles are what I say. This is an animation, not a screen recording: the island is drawn by its real code, and the desktop, calendar and events around it are illustrated.*
 
 A voice assistant for Windows that runs on my own laptop. I say "Hey Symphony", she checks that it is
-my voice, and a small black island drops down at the top of the screen to answer.
+my voice, and a small black island drops down at the top of the screen to answer. In a loud room, or when I don't want
+to say her name, I press Ctrl + Alt + Y instead.
 
 The AI is free to use, with no subscription and no API key. The language model, speech to text, voice ID
 and her voice all run on the laptop's CPU, with no graphics card needed.
@@ -44,6 +45,7 @@ flowchart LR
     mic([Microphone]) --> wake[Wake word]
     wake --> id[Voice ID]
     id --> stt[Speech to text]
+    key([Ctrl + Alt + Y]) --> stt
     stt --> cmd{Direct command?}
     cmd -- yes --> do[Do it on Windows]
     cmd -- needs live facts --> web[Web search]
@@ -84,8 +86,10 @@ One line of text per command, sent through a pipe:
 | `LEVEL number` | How loud the sound is, which moves the dots |
 | `KEYS code times` | Press a media key |
 | `REC seconds`, `REC off` | Show or hide the red recording dot and its timer |
+| `SHORTCUT hold key name` | Ask Windows for the keyboard shortcut |
 
-If the X is clicked, the island closes with exit code 10 and Symphony turns off too.
+The island answers with `TALK` when the shortcut is pressed, `STOP` when the red dot is clicked, and `SHORTCUT taken` if another app
+already has those keys. If the X is clicked, it closes with exit code 10 and Symphony turns off too.
 </details>
 
 ## How well it works
@@ -156,6 +160,7 @@ If it says 1, run `wsl --set-version Ubuntu 2`.
    | 4 | Test your microphone and speakers |
    | 5 | Change your name or city |
    | 6 | Connect Google Calendar (see step 4) |
+   | 7 | Change the [keyboard shortcut](#keyboard-shortcut) |
 
 She starts when setup is done. Give her about a minute. When the island drops down and says "I'm up", say "Hey Symphony".
 
@@ -235,6 +240,16 @@ tested with stand ins for the big downloads. If you try it, please
 Run setup again and type 5 to change your name or city. For her voice or the speech model, change
 [app/settings.py](app/settings.py), build a new setup file with `python installer/build.py`, and run it. Her personality and fixed lines are in [app/phrases.py](app/phrases.py).
 
+## Keyboard shortcut
+
+Press **Ctrl + Alt + Y** in any app and start talking. You don't have to say her name. It's handy in loud rooms, where she misses
+"Hey Symphony" more often.
+
+* It skips the voice check, since whoever presses it is already at your laptop.
+* During a meeting recording it only reminds you that she is recording.
+* To change it or turn it off, run setup and type 7. If another app already uses the same keys, she tells you.
+* The simpler popup, which only shows up if the island can't run, doesn't have the shortcut.
+
 ## Routines
 
 She starts with "work mode" and "study mode". Make or change one by voice:
@@ -291,6 +306,7 @@ Say "remember that my locker is 212", "what do you remember", "forget about my l
 * Sound is never saved. What you say to her is turned into text on the laptop and written to `log.txt` there.
   The log is replaced each time she starts.
 * Your name, city, voiceprint, routines, Spotify sign in and what you ask her to remember stay in `~/.symphony` and are ignored by git.
+* Windows only tells her when the keyboard shortcut is pressed. She never sees anything else you type.
 * Your calendar links stay in `~/.symphony` too. Event names are never sent to a web search or given to the language
   model, since anyone can write anything in an invite.
 * These things do go online: reading and adding to your calendar, web searches, song and video searches, and the place you ask the weather for.
@@ -299,7 +315,7 @@ Say "remember that my locker is 212", "what do you remember", "forget about my l
 
 * The language model is small and runs without a graphics card, so answers to open questions can take 10 seconds
   or more. It can be wrong, and it is weak at hard math and long tasks.
-* She checks your voice only on "Hey Symphony", not on what comes after it.
+* She checks your voice only on "Hey Symphony", not on what comes after it or when you use the keyboard shortcut.
 * She can add to your calendar but not edit or delete things you made, and she cannot see your files or email.
 
 ## Project layout
