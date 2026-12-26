@@ -29,6 +29,9 @@ Everything except the island runs in Linux through [WSL](https://learn.microsoft
 * **Fast answers.** Commands are matched by rules and never wait for the language model. For music and volume she looks at which
   words are there, in any order, so "make it a bit louder" works without anyone listing it. Longer answers
   are spoken one sentence at a time while the rest is still being written.
+* **Ignoring the laptop's own sound.** A small Windows program sends her what the speakers are playing. She compares how loud 12
+  pitches are over time with what the microphone heard, and if they match, it wasn't you. In a test with 24 made up songs she
+  ignored all 24, and she still heard a person who was clearly louder than the song 23 out of 24 times.
 * **The island.** It is a WPF window written in C# inside a PowerShell script, so nothing has to be
   compiled or installed on Windows. If it cannot run, a simpler popup takes over.
 

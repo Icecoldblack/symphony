@@ -59,6 +59,7 @@ to that file with `git checkout Setup-Symphony.bat` before you commit.
 | Routines and memory | `app/routines.py`, `app/memory.py` |
 | Meeting notes | `app/meetings.py`, `windows/listen.ps1` |
 | Google Calendar | `app/agenda.py`, `app/planner.py` |
+| Ignoring music and turning it down | `app/laptop.py`, `windows/listen.ps1` |
 | Hearing and voice | `app/wakeword.py`, `app/voiceid.py`, `app/speech.py` |
 | The popup | `windows/popup.ps1` |
 | Keyboard shortcut | `app/shortcut.py`, `windows/popup.ps1` |

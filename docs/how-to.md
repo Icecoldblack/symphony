@@ -38,9 +38,17 @@ You don't need exact words. "Play music", "put something on" and "I want to list
 what you had on last. If there is nothing to carry on with, she plays the last thing you asked her for.
 
 * "Play Drake", "play something by Drake" or "put some Drake on"
-* "Play some jazz" or "play music for studying" finds a playlist
+* "Play my gym playlist", "playlist late night drives", "play my liked songs" or "what playlists do I have?"
+* "Shuffle my gym playlist", "shuffle on" or "shuffle off"
+* "Play some jazz" or "play music for studying" finds a public playlist
 * "Change the song" or "I don't like this song" skips it, and "turn off the music" pauses it
 * "Increase the volume", "make it louder", "it's too loud", "volume 50" or "turn it all the way up"
+
+To see your own playlists she needs your permission. If you connected Spotify before this was added, run setup, type 2 and sign in once more.
+
+While you talk to her, music and other apps get quieter, and they come back up when she is done. She also checks if a sound came out
+of the laptop itself, so a song shouldn't wake her up or be taken for a question. This only works for sound from this laptop, not
+for a TV or a phone.
 
 ## Coding projects
 

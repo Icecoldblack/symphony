@@ -652,14 +652,18 @@ def record_request(mic, room_noise, wait_seconds, popup=None):
     """Record one spoken request. Returns None if nobody starts talking in time.
 
     Anything clearly louder than the room counts as talking. Recording stops after
-    about a second of quiet, or after 30 seconds.
+    about a second of quiet, or after 30 seconds. The room can change while you talk, for example when
+    music starts, so the quietest moments of the last three seconds keep raising or lowering the bar.
     """
-    level = min(max(250.0, room_noise * 2.5), 2500.0)
-    frames, loud, quiet, started = [], 0, 0, False
+    level = lowest = min(max(250.0, room_noise * 2.5), 2500.0)
+    frames, loud, quiet, started, volumes = [], 0, 0, False, []
     for i in range(int(30 / SECONDS_PER_CHUNK)):
         c = mic.read()
         frames.append(c)
         volume = loudness(c)
+        volumes = volumes[-36:] + [volume]
+        if len(volumes) >= 12:
+            level = min(max(lowest, float(np.percentile(volumes, 10)) * 1.8), 4000.0)
         if popup:  # make the dots move with your voice
             popup.send("LEVEL", f"{min(1.0, max(0.0, volume - level / 2) / (level * 3)):.2f}")
         if volume > level:
@@ -742,6 +746,134 @@ class Brain:
         # Remember only the question, not the web results, so later answers stay fast
         self.history[-1] = self.Message(role=self.Role.USER, content=text)
         self.history.append(self.Message(role=self.Role.ASSISTANT, content=full))
+FILE_END
+cat > "$S/laptop.py" <<'FILE_END'
+"""Knows what the laptop is playing, so music and videos don't confuse her.
+
+A small Windows program (windows/listen.ps1) sends us the laptop's own sound. It is used for two things:
+  1. If the microphone picked up the same sound, it came from the speakers and not from you, so she
+     ignores it.
+  2. While you talk to her, she turns the other apps down and then back up again.
+The sound is only compared. It stays in memory for half a minute and is never saved or written down.
+"""
+import subprocess
+import threading
+import time
+
+import numpy as np
+
+from settings import CHUNK, HOME, RATE, WINDOWS
+
+STEP = 320                 # compare in steps of 20 ms
+KEEP = 36                  # seconds of the laptop's sound to remember
+EARLY, LATE = 10, 60       # how many steps the microphone can be ahead of, or behind, the laptop's own copy
+SAME = 0.64                # how alike two sounds have to be to call them the same
+SAME_ASKED = 0.57          # the same while she is listening to you, when the music is already turned down
+QUIET = 20.0               # below this the laptop isn't really playing anything
+_window = np.hanning(512).astype(np.float32)
+_edges = np.unique(np.geomspace(5, 200, 13).astype(int))  # about 150 Hz to 6000 Hz
+
+
+def shape(pcm):
+    """How loud each of 12 pitches is, every 20 ms. The volume of the whole thing doesn't matter."""
+    x = np.frombuffer(pcm, np.int16).astype(np.float32)
+    if len(x) < 512:
+        return np.zeros((0, len(_edges) - 1), np.float32)
+    frames = np.lib.stride_tricks.sliding_window_view(x, 512)[::STEP] * _window
+    power = np.abs(np.fft.rfft(frames, axis=1)) ** 2
+    bands = np.add.reduceat(power, _edges, axis=1)[:, :-1]
+    return np.log(bands + 1e4)
+
+
+def alike(mic, laptop):
+    """From 0 to 1, how much the microphone heard the same thing the laptop played. Both end at about the same moment."""
+    a, b = shape(mic), shape(laptop)
+    a = a[:-EARLY]  # the newest part may not have reached us from the laptop yet
+    n, best = len(a), 0.0
+    if n < 25 or len(b) < n:
+        return 0.0
+    a = a - a.mean(axis=0)
+    size = np.sqrt((a * a).sum())
+    for late in range(min(EARLY + LATE, len(b) - n + 1)):
+        c = b[len(b) - late - n:len(b) - late]
+        c = c - c.mean(axis=0)
+        best = max(best, float((a * c).sum() / max(size * np.sqrt((c * c).sum()), 1e-6)))
+    return best
+
+
+class Laptop:
+    """The laptop's own sound. Everything still works without it, she just gets confused by music more easily."""
+    PS = str(WINDOWS / "System32/WindowsPowerShell/v1.0/powershell.exe")
+
+    def __init__(self):
+        self.sound, self.lock, self.p = bytearray(), threading.Lock(), None
+        self.loud_at, self.low = 0.0, False
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        for _ in range(5):
+            began = time.time()
+            try:
+                path = (HOME / "popup.path").read_text().strip().replace("popup.ps1", "listen.ps1")
+                self.p = subprocess.Popen([self.PS, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path, "-Mix"],
+                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd="/mnt/c")
+            except OSError as e:
+                print(f"  (can't hear the laptop's own sound: {e})", flush=True)
+                return
+            if self.low:
+                self._tell("LOW")
+            while data := self.p.stdout.read(CHUNK * 2):
+                self._add(data)
+            print(f"  (the laptop's own sound stopped, code {self.p.wait()})", flush=True)
+            time.sleep(5 if time.time() - began < 60 else 1)
+
+    def _add(self, data):
+        x = np.frombuffer(data[:len(data) // 2 * 2], np.int16).astype(np.float32)
+        if x.size and np.sqrt(np.mean(x * x)) > QUIET:
+            self.loud_at = time.time()
+        with self.lock:
+            self.sound += data
+            del self.sound[:max(0, len(self.sound) - KEEP * RATE * 2)]
+
+    @property
+    def playing(self):
+        return time.time() - self.loud_at < 1.5
+
+    def made(self, pcm, same=SAME):
+        """True if this microphone sound, which has to be from right now, came out of the laptop."""
+        seconds = len(pcm) / 2 / RATE
+        if time.time() - self.loud_at > seconds + 1.5:
+            return False  # nothing was playing
+        with self.lock:
+            sound = bytes(self.sound)
+        # Compare only the part where something loud happened, not the quiet music before and after you talked
+        size = CHUNK * 2
+        loud = [float(np.std(np.frombuffer(pcm[i:i + size], np.int16))) for i in range(0, len(pcm) - size + 1, size)]
+        busy = [i for i, v in enumerate(loud) if v > 0.3 * max(loud)] or [0]
+        after = len(pcm) - (busy[-1] + 1) * size
+        pcm, sound = pcm[busy[0] * size:len(pcm) - after], sound[:len(sound) - after]
+        match = alike(pcm, sound[-(len(pcm) + (EARLY + LATE + 5) * STEP * 2):])
+        if match >= same:
+            print(f"  (that was the laptop, not you: {match:.2f})", flush=True)
+        return match >= same
+
+    # ---- turning other apps down while you talk ----
+    def turn_down(self):
+        self.low = True
+        self._tell("LOW")
+
+    def turn_up(self):
+        if self.low:
+            self.low = False
+            self._tell("BACK")
+
+    def _tell(self, word):
+        try:
+            if self.p:
+                self.p.stdin.write(word.encode() + b"\n")
+                self.p.stdin.flush()
+        except (OSError, ValueError):
+            pass  # it just closed
 FILE_END
 cat > "$S/me.py" <<'FILE_END'
 """Asks who is using Symphony. The answers stay in ~/.symphony/me.json on this computer."""
@@ -2302,6 +2434,7 @@ from planner import Planner
 from projects import Projects
 from routines import Routines, split_steps
 from settings import CITY, WINDOWS
+from spotify import LIKED, Spotify
 from wording import NEXT_SONG, STOP_MUSIC, volume, wanted_song, wants_music
 
 SITES = {
@@ -2358,11 +2491,7 @@ def open_url(url):
 
 class Skills:
     def __init__(self, popup):
-        try:
-            from spotify import Spotify
-            self.spotify = Spotify.load()
-        except ImportError:
-            self.spotify = None
+        self.spotify = Spotify.load()
         self.popup, self.apps, self.timers = popup, {}, []
         self.memory, self.routines, self.agenda = Memory(), Routines(), Agenda()
         self.planner = Planner(self.agenda, lambda url: self._url(url))
@@ -2573,7 +2702,7 @@ class Skills:
         if re.fullmatch(r"(start|launch)( up)? spotify", s):
             s = "open spotify"
 
-        for command in (self._open_spotify, self._timer, self._clock, self.agenda.handle, self._sound,
+        for command in (self._open_spotify, self._timer, self._clock, self.agenda.handle, self._playlists, self._sound,
                         self._lock, self._youtube, self._play_song, self._google, self._open_project, self._open_things):
             reply = command(s)
             if reply:
@@ -2703,6 +2832,21 @@ class Skills:
                 self.popup.send("KEYS", f"{key} {times}")
                 return reply
         return None
+
+    def _playlists(self, s):
+        """Your own playlists, your liked songs and shuffle. These need Spotify to be connected."""
+        if not self.spotify:
+            return None
+        s = re.sub(r"\s+(please|for me|now|on spotify|from spotify)$", "", s)
+        start = lambda: self._open("spotify")
+        if re.fullmatch(r"(?:(?:what|which)(?: spotify)? playlists? (?:do i have|have i got|are there)|(?:what are|list|show me|tell me|name|read)(?: me)?(?: all)? my (?:spotify )?playlists)", s):
+            return self.spotify.list_playlists()
+        if m := re.fullmatch(r"(?:turn |put |switch )?(?:(?P<a>on|off) shuffle|shuffle (?P<b>on|off))|(?P<c>shuffle)(?: (?:it|this|that|(?:the |my )?(?:music|songs?)))?|(?P<d>(?:stop|no) (?:shuffle|shuffling))", s):
+            return self.spotify.shuffle(not m.group("d") and "off" not in (m.group("a"), m.group("b")))
+        m = re.fullmatch(r"(?:play|put on|start|open|turn on|begin|go to|pull up|throw on|i want to hear|i want to listen to|(?P<mix>shuffle|mix)) (?:me )?(?:something from |some of |music from |songs from )?(.+?)(?P<also> on shuffle| shuffled)?", s)
+        if m and (re.search(r"\bplaylists?\b", m.group(2)) or LIKED.fullmatch(m.group(2)) or m.group("mix") or m.group("also")):
+            return self.spotify.play(m.group(2), start, shuffle=bool(m.group("mix") or m.group("also")))
+        return self.spotify.play(s, start) if self.spotify.picked(s) else None
 
     def _any_music(self):
         """"Play music", without saying which. Spotify carries on with whatever you had on last."""
@@ -2904,7 +3048,8 @@ SAVED = HOME / "spotify.json"
 API, ACCOUNTS = "https://api.spotify.com/v1", "https://accounts.spotify.com"
 PORT = 8898
 REDIRECT = f"http://127.0.0.1:{PORT}/callback"
-SCOPES = "user-read-playback-state user-modify-playback-state"
+SCOPES = "user-read-playback-state user-modify-playback-state playlist-read-private playlist-read-collaborative user-library-read"
+SIGN_IN_AGAIN = "I can't see your own playlists yet. Run setup again, pick 2, and sign in to Spotify once more."
 NOT_READY = "I opened Spotify, but it isn't ready yet. Ask me again in a moment."
 NOT_ALLOWED = "Spotify wouldn't let me do that."
 EXPIRED = "Your Spotify sign in ran out. Run Setup Symphony again and pick 2."
@@ -2916,6 +3061,10 @@ KINDS = set("""rap hip hop hiphop r&b rnb jazz pop rock country gospel lofi lo-f
     old new school throwback throwbacks driving morning christmas holiday summer winter coding cooking cleaning running piano instrumental acoustic dance 80s 90s 2000s
     and the for to a good best top hits vibe vibes beats""".split())
 MUSIC_WORDS = r"(?:music|songs?|tunes|playlist|mix|vibes|beats|radio)"
+# "My gym playlist", "playlist gym", "the playlist called gym" or just "my playlist"
+PLAYLIST = re.compile(r"(?:one of )?(?:my |the |a )?(?:spotify )?playlists?(?: (?:called |named )?(?P<a>.+))?|(?:one of )?(?:my |the |a )?(?P<b>.+?) playlist")
+ANSWER = re.compile(r"^(?:the|play|my)\s+|\s+(?:one|playlist|please)$")  # what is around the name in "the gym one"
+LIKED = re.compile(r"(?:(?:my|the) )?(?:(?:liked|saved|favou?rite)(?: songs?| music| tracks?| playlist)|(?:likes|favou?rites))|(?:the )?(?:songs|music) (?:that )?i(?:'ve)? liked?|songs i saved")
 SOMETHING = "lofi beats"  # what she plays for "play music" if you have never played anything
 
 
@@ -2937,6 +3086,8 @@ def alike(a, b):
 class Spotify:
     def __init__(self, saved):
         self.saved = saved
+        self.mine, self.mine_at = [], 0.0  # your playlists as (name, address), and when they were read
+        self.asked = 0.0                   # when she asked which playlist you want
         self.http = httpx.Client(timeout=10)
 
     @classmethod
@@ -2947,7 +3098,7 @@ class Spotify:
             return None
 
     def save(self, token):
-        self.saved.update(access=token["access_token"], expires=time.time() + token["expires_in"] - 60,
+        self.saved.update(scope=token.get("scope") or self.saved.get("scope", ""), access=token["access_token"], expires=time.time() + token["expires_in"] - 60,
                           refresh=token.get("refresh_token") or self.saved.get("refresh"))
         self._keep()
 
@@ -2981,9 +3132,105 @@ class Spotify:
         r.raise_for_status()
         return [x for x in r.json().get(kind + "s", {}).get("items", []) if x]
 
+    def playlists(self):
+        """The names of your own playlists and the ones you saved. None if the sign in doesn't allow it yet."""
+        if "playlist-read-private" not in self.saved.get("scope", ""):
+            return None
+        if time.time() - self.mine_at > 300:
+            found, start = [], 0
+            while start < 400:
+                r = self.call("GET", "/me/playlists", params={"limit": 50, "offset": start})
+                r.raise_for_status()
+                page = r.json().get("items") or []
+                found += [(p["name"], p["uri"]) for p in page if p and p.get("name")]
+                if len(page) < 50:
+                    break
+                start += 50
+            self.mine, self.mine_at = found, time.time()
+        return self.mine
+
+    def my_playlist(self, name, sure):
+        """Your playlist with this name, or None. sure means you said it is a playlist, so close is good enough."""
+        want, best, top = norm(name), None, 0.0
+        for title, uri in self.playlists() or ():
+            has = norm(title)
+            if not has or not want:
+                continue
+            score = max(alike(title, name), alike(title.replace(" ", ""), name.replace(" ", "")))
+            if sure and set(want.split()) <= set(has.split()):
+                score = max(score, 0.9 + 0.05 * len(want) / len(has))  # "gym" is enough for "Gym 2026"
+            if score > top:
+                best, top = (title, uri), score
+        return best if top >= (0.7 if sure else 0.93) else None
+
+    def _names(self):
+        names = [n for n, _ in self.playlists() or ()]
+        shown = ", ".join(names[:6])
+        return f"{shown}, and {len(names) - 6} more" if len(names) > 6 else shown
+
+    def list_playlists(self):
+        """Answers "what playlists do I have"."""
+        try:
+            if self.playlists() is None:
+                return SIGN_IN_AGAIN
+            self.asked = time.time()
+            return f"You have {self._names()}. Say one and I'll play it." if self.mine else "You don't have any playlists on Spotify yet."
+        except (SpotifyError, httpx.HTTPError, KeyError, ValueError) as e:
+            print(f"  (spotify: {type(e).__name__}: {e})", flush=True)
+            return str(e) if isinstance(e, SpotifyError) else "I couldn't reach Spotify."
+
+    def picked(self, s):
+        """After she named your playlists, just saying one is enough."""
+        if time.time() - self.asked > 60:
+            return False
+        try:
+            return bool(self.my_playlist(ANSWER.sub("", s), sure=True))
+        except (SpotifyError, httpx.HTTPError, KeyError, ValueError):
+            return False
+
+    def _own(self, text):
+        """Your own playlists and liked songs. Returns something to play, or None if it isn't about those."""
+        if LIKED.fullmatch(text):
+            if "user-library-read" not in self.saved.get("scope", ""):
+                raise SpotifyError(SIGN_IN_AGAIN)
+            songs = []
+            for start in (0, 50):
+                r = self.call("GET", "/me/tracks", params={"limit": 50, "offset": start})
+                r.raise_for_status()
+                songs += [i["track"]["uri"] for i in r.json().get("items") or [] if i.get("track")]
+            if not songs:
+                raise SpotifyError("You don't have any liked songs yet.")
+            return "your liked songs", {"uris": songs}
+        m = PLAYLIST.fullmatch(text)
+        said = bool(m) or time.time() - self.asked < 60
+        name = (m.group("a") or m.group("b") or "") if m else ANSWER.sub("", text) if said else text
+        yours = bool(m) and bool(re.match(r"(?:one of )?my\b", text))
+        if m and self.playlists() is None and (yours or not name):
+            raise SpotifyError(SIGN_IN_AGAIN)
+        if not name:
+            self.asked = time.time()
+            raise SpotifyError(f"Which one? You have {self._names()}." if self.mine else "You don't have any playlists on Spotify yet.")
+        try:
+            found = self.my_playlist(name, sure=said)
+        except (SpotifyError, httpx.HTTPError):
+            if m:
+                raise
+            found = None  # a song by name should still play if your playlists can't be read
+        if found:
+            self.asked = 0.0
+            return f"your playlist {found[0]}", {"context_uri": found[1]}
+        if yours:
+            self.asked = time.time()
+            raise SpotifyError(f"I couldn't find a playlist of yours called {name}." + (f" You have {self._names()}." if self.mine else ""))
+        return None
+
     def find(self, request):
         """Return (what to call it, playback body) or None."""
         text = request.strip()
+        if own := self._own(text):
+            return own
+        # "The playlist RapCaviar" isn't one of yours, so look for it on the rest of Spotify
+        text = re.sub(r"^(?:the |a )?playlist (?:called |named )?(.+)$", r"\1 playlist", text)
         m = re.match(r"(?:the )?album (.+)$", text)
         if m:
             title, _, artist = m.group(1).partition(" by ")
@@ -3064,6 +3311,14 @@ class Spotify:
             r = self.call("PUT", "/me/player/play", params={"device_id": device["id"]}, json=body)
         return r
 
+    def shuffle(self, on, device=None):
+        """Turn shuffle on or off."""
+        try:
+            self.call("PUT", "/me/player/shuffle", params={"state": "true" if on else "false", **({"device_id": device["id"]} if device else {})})
+            return f"Shuffle is {'on' if on else 'off'}."
+        except (SpotifyError, httpx.HTTPError) as e:
+            return str(e) if isinstance(e, SpotifyError) else "I couldn't reach Spotify."
+
     def resume(self, open_app):
         """"Play music": carry on with what was on last. If there is nothing, play what she played last."""
         try:
@@ -3088,19 +3343,19 @@ class Spotify:
             print(f"  (spotify: {type(e).__name__}: {e})", flush=True)
             return "I couldn't reach Spotify."
 
-    def play(self, request, open_app):
+    def play(self, request, open_app, shuffle=False):
         try:
             found = self.find(request)
             if not found:
                 return f"I couldn't find {request} on Spotify."
-            return self._start(*found, open_app)
+            return self._start(*found, open_app, shuffle)
         except SpotifyError as e:
             return str(e)
         except (httpx.HTTPError, KeyError, ValueError) as e:
             print(f"  (spotify: {type(e).__name__}: {e})", flush=True)
             return "I couldn't reach Spotify."
 
-    def _start(self, name, body, open_app):
+    def _start(self, name, body, open_app, shuffle=False):
         device = self._ready(open_app)
         if not device:
             return NOT_READY
@@ -3108,6 +3363,8 @@ class Spotify:
         if r.status_code >= 400:
             print(f"  (spotify {r.status_code}: {r.text[:200]})", flush=True)
             return "Spotify had trouble starting that."
+        if shuffle:
+            self.shuffle(True, device)
         self.saved["last"] = [name, body]
         self._keep()
         return f"Playing {name}."
@@ -3184,7 +3441,7 @@ def login():
     if r.status_code != 200:
         print(f"STOPPED: Spotify refused the sign in: {r.text[:200]}", flush=True)
         return 1
-    s = Spotify({"client_id": client})
+    s = Spotify({"client_id": client, **({"last": old["last"]} if old.get("last") else {})})
     s.save(r.json())
     try:
         found = s.find("off the wall by michael jackson")
@@ -3192,6 +3449,10 @@ def login():
         print(f"Signed in, but a test search failed: {e}", flush=True)
         return 1
     print(f"\nConnected to Spotify. Test search found: {found and found[0]}", flush=True)
+    try:
+        print(f"She can see {len(s.playlists() or [])} of your playlists.", flush=True)
+    except (SpotifyError, httpx.HTTPError, KeyError, ValueError) as e:
+        print(f"She could not read your playlists: {e}", flush=True)
     return 0
 
 
@@ -3225,19 +3486,21 @@ import phrases
 import shortcut
 from audio import Mic, chime, loudness, record_request
 from brain import Brain
+from laptop import SAME_ASKED, Laptop
 from popup import Popup
-from settings import FOLLOW_UP_SECONDS, HOME
+from settings import FOLLOW_UP_SECONDS, HOME, RATE
 from skills import Skills
 from speech import Ears, Speaker
 from voiceid import WINDOW, VoiceID
 from wakeword import Wake
 
 READY = 'Listening for "Hey Symphony". Say "goodbye" to end a chat. Say "shut down" to turn it off.'
+MUSIC_ON = ("Playing ", "Skipping", "It's already playing")  # answers that mean music is on now
 ALMOST = 0.28  # a voice match above this, but under the cutoff, gets a second chance
 
 
 def answer(said, brain, speaker, popup, skills):
-    """Work out an answer and say it, one sentence at a time."""
+    """Work out an answer and say it, one sentence at a time. Returns what she did, if it was a command."""
     sentences: queue.Queue = queue.Queue()
 
     def talk():  # runs beside the model, so she speaks while the rest is still being written
@@ -3257,6 +3520,7 @@ def answer(said, brain, speaker, popup, skills):
         sentences.put(s)
 
     print("Symphony: ", end="", flush=True)
+    done = None
     started = time.time()
     skills.tell = emit  # so a routine can say something before it is finished
     try:
@@ -3281,6 +3545,7 @@ def answer(said, brain, speaker, popup, skills):
     sentences.put(None)
     talking.join()
     print(flush=True)
+    return done
 
 
 def announce_timer(text, speaker, popup):
@@ -3294,9 +3559,17 @@ def announce_timer(text, speaker, popup):
     popup.send("HIDE")
 
 
-def chat(mic, room_noise, ears, brain, speaker, popup, skills) -> bool:
+def chat(mic, room_noise, ears, brain, speaker, popup, skills, laptop=None) -> bool:
     """One conversation. Returns False when she was told to shut down."""
+    not_you = 0
     while (sound := record_request(mic, room_noise, FOLLOW_UP_SECONDS, popup)) is not None:
+        # Without this she would answer the words of a song
+        if laptop and laptop.made(sound, SAME_ASKED):
+            not_you += 1
+            if not_you == 2:
+                break  # it keeps playing, so stop listening
+            continue
+        not_you = 0
         popup.send("STATUS", "Thinking...")
         said = ears.text(sound)
         if not said:
@@ -3313,9 +3586,11 @@ def chat(mic, room_noise, ears, brain, speaker, popup, skills) -> bool:
             popup.send("SAY", bye)
             speaker.say(bye)
             break
-        answer(said, brain, speaker, popup, skills)
+        done = answer(said, brain, speaker, popup, skills)
         if skills.meetings.on:
             break  # a meeting is being recorded now, so stop listening for more
+        if done and done.startswith(MUSIC_ON):
+            break  # let the music play instead of listening over it
         time.sleep(0.3)  # let the speakers go quiet
         mic.flush()      # so she does not hear herself
         popup.send("STATUS", "Listening for a follow up...")
@@ -3376,6 +3651,7 @@ def main():
     wake = Wake(extra=0.0 if voice else 0.15)  # pickier when nothing else checks who is talking
     mic = Mic()
     mic.also = skills.meetings.room
+    laptop = Laptop()
     recent = collections.deque(maxlen=WINDOW)  # the last two seconds of sound
     volumes = collections.deque(maxlen=60)     # used to learn how loud the room is
     almost, hide_at = 0.0, 0.0
@@ -3405,7 +3681,9 @@ def main():
             if skills.meetings.on:
                 skills.meetings.notices.append(text)  # never make noise during a meeting
                 continue
+            laptop.turn_down()
             announce_timer(text, speaker, popup)
+            laptop.turn_up()
             mic.flush()
         skills.meetings.check()
         if skills.meetings.notices and not hide_at:
@@ -3429,6 +3707,9 @@ def main():
             wake.reset()
             continue
 
+        if not pressed and laptop.made(b"".join(recent)[-3 * RATE:]):  # the last second and a half
+            wake.reset()
+            continue
         if voice and not pressed:  # whoever pressed it is already sitting at your laptop
             match = voice.score(b"".join(recent))
             second_try = match >= ALMOST and time.time() - almost < 10
@@ -3443,9 +3724,14 @@ def main():
             print(f"  (your voice: match {match:.2f})", flush=True)
 
         print("\nYes?", flush=True)
+        # Turn the music down first, and expect the room to be that much quieter
+        room_noise = float(np.percentile(volumes, 25)) * (0.3 if laptop.playing else 1)
+        laptop.turn_down()
         popup.show(random.choice(phrases.GREETINGS), "Listening...")
         chime()
-        if not chat(mic, float(np.percentile(volumes, 25)), ears, brain, speaker, popup, skills):
+        keep_going = chat(mic, room_noise, ears, brain, speaker, popup, skills, laptop)
+        laptop.turn_up()
+        if not keep_going:
             skills.meetings.close()
             return 0
         skills.meetings.ready()
@@ -4556,13 +4842,16 @@ foreach ($place in 'Desktop', 'Startup') {
 }
 FILE_END
 cat > "$APPDIR/listen.ps1" <<'FILE_END'
-# Listens to what the laptop is playing, so meeting notes include the people on a call.
+# Listens to what the laptop is playing. Symphony uses it to tell music and videos apart from you, and to
+# include the people on a call in meeting notes. It can also turn other apps down while you talk to her.
 # Sends plain sound (16000 samples a second, 16 bit, one channel) to the listener in Linux.
-# It only runs during a recording, writes nothing to disk, and stops when Symphony closes the pipe.
+# It never writes sound to disk, and stops when Symphony closes the pipe.
+param([switch]$Mix)  # with this it may also turn other apps down
 $code = @'
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -4609,6 +4898,162 @@ interface IAudioCaptureClient
     [PreserveSig] int GetNextPacketSize(out uint frames);
 }
 
+[ComImport, Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioSessionManager2
+{
+    [PreserveSig] int GetAudioSessionControl(IntPtr session, int flags, out IntPtr control);
+    [PreserveSig] int GetSimpleAudioVolume(IntPtr session, int flags, out IntPtr volume);
+    [PreserveSig] int GetSessionEnumerator(out IAudioSessionEnumerator sessions);
+}
+
+[ComImport, Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioSessionEnumerator
+{
+    [PreserveSig] int GetCount(out int count);
+    [PreserveSig] int GetSession(int index, [MarshalAs(UnmanagedType.IUnknown)] out object session);
+}
+
+[ComImport, Guid("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioSessionControl2
+{
+    [PreserveSig] int GetState(out int state);
+    [PreserveSig] int GetDisplayName(out IntPtr name);
+    [PreserveSig] int SetDisplayName(IntPtr name, IntPtr context);
+    [PreserveSig] int GetIconPath(out IntPtr path);
+    [PreserveSig] int SetIconPath(IntPtr path, IntPtr context);
+    [PreserveSig] int GetGroupingParam(out Guid group);
+    [PreserveSig] int SetGroupingParam(ref Guid group, IntPtr context);
+    [PreserveSig] int RegisterAudioSessionNotification(IntPtr events);
+    [PreserveSig] int UnregisterAudioSessionNotification(IntPtr events);
+    [PreserveSig] int GetSessionIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string id);
+    [PreserveSig] int GetSessionInstanceIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string id);
+    [PreserveSig] int GetProcessId(out uint process);
+    [PreserveSig] int IsSystemSoundsSession();
+}
+
+[ComImport, Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface ISimpleAudioVolume
+{
+    [PreserveSig] int SetMasterVolume(float level, IntPtr context);
+    [PreserveSig] int GetMasterVolume(out float level);
+}
+
+// Turns every other app down while you talk to her, and back up afterwards. Windows remembers how loud each
+// app is, so what it was before is kept in a small file in case something crashes or an app closes in between.
+public class Mixer
+{
+    const float Low = 0.15f;  // how much is left of each app's volume
+    // Her own voice comes out of these, because Linux plays its sound through them
+    static readonly string[] Hers = { "msrdc", "mstsc", "wslhost", "wsl", "wslg" };
+    readonly Dictionary<string, float> before = new Dictionary<string, float>();
+    readonly string file;
+    bool low;
+
+    public Mixer(string file)
+    {
+        this.file = file;
+        try
+        {
+            foreach (string line in File.ReadAllLines(file))
+            {
+                string[] part = line.Split(new char[] { '\t' }, 2);
+                before[part[1]] = float.Parse(part[0], CultureInfo.InvariantCulture);
+            }
+        }
+        catch (Exception) { }  // usually there is no file
+    }
+
+    void Save()
+    {
+        try
+        {
+            if (before.Count == 0) { File.Delete(file); return; }
+            List<string> lines = new List<string>();
+            foreach (KeyValuePair<string, float> b in before) lines.Add(b.Value.ToString(CultureInfo.InvariantCulture) + "\t" + b.Key);
+            File.WriteAllLines(file, lines.ToArray());
+        }
+        catch (Exception) { }
+    }
+
+    public class App { public string Id; public Func<float> Get; public Action<float> Set; }
+
+    // Every app that has sound open right now
+    protected virtual List<App> Apps()
+    {
+        List<App> apps = new List<App>();
+        IMMDevice device; object o; IAudioSessionEnumerator sessions; int count;
+        Guid manager = new Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F");
+        if (((IMMDeviceEnumerator)new DeviceEnumerator()).GetDefaultAudioEndpoint(0, 0, out device) < 0) return apps;
+        if (device.Activate(ref manager, 23, IntPtr.Zero, out o) < 0) return apps;
+        if (((IAudioSessionManager2)o).GetSessionEnumerator(out sessions) < 0 || sessions.GetCount(out count) < 0) return apps;
+        for (int i = 0; i < count; i++)
+        {
+            if (sessions.GetSession(i, out o) < 0) continue;
+            IAudioSessionControl2 session = o as IAudioSessionControl2;
+            ISimpleAudioVolume volume = o as ISimpleAudioVolume;
+            string id; uint process;
+            if (session == null || volume == null || session.IsSystemSoundsSession() == 0) continue;
+            if (session.GetProcessId(out process) < 0 || session.GetSessionIdentifier(out id) < 0 || string.IsNullOrEmpty(id)) continue;
+            string name;
+            try { using (Process p = Process.GetProcessById((int)process)) name = p.ProcessName.ToLowerInvariant(); }
+            catch (Exception) { continue; }  // it just closed
+            if (Array.IndexOf(Hers, name) >= 0) continue;
+            apps.Add(new App
+            {
+                Id = id,
+                Get = delegate { float v; return volume.GetMasterVolume(out v) < 0 ? -1 : v; },
+                Set = delegate(float v) { volume.SetMasterVolume(v, IntPtr.Zero); }
+            });
+        }
+        return apps;
+    }
+
+    // Called when something changes and every second or so, which also catches apps that start in between
+    void Apply(int steps)
+    {
+        List<App> move = new List<App>(); List<float> from = new List<float>(), to = new List<float>();
+        List<string> done = new List<string>();
+        foreach (App app in Apps())
+        {
+            float now = app.Get(), was;
+            if (now < 0) continue;
+            bool known = before.TryGetValue(app.Id, out was);
+            if (low)
+            {
+                if (!known) { if (now < 0.02f) continue; before[app.Id] = was = now; }
+                if (now <= was * Low + 0.01f) continue;
+                move.Add(app); from.Add(now); to.Add(was * Low);
+            }
+            else if (known)
+            {
+                done.Add(app.Id);
+                // If you moved its volume yourself in between, leave it the way you put it
+                if (Math.Abs(now - was * Low) < 0.03f) { move.Add(app); from.Add(now); to.Add(was); }
+            }
+        }
+        if (low) Save();  // before touching anything
+        for (int i = 1; i <= steps && move.Count > 0; i++)
+        {
+            for (int k = 0; k < move.Count; k++) move[k].Set(from[k] + (to[k] - from[k]) * i / steps);
+            if (i < steps) Thread.Sleep(25);
+        }
+        if (done.Count > 0) { foreach (string id in done) before.Remove(id); Save(); }
+    }
+
+    public void Turn(bool down)
+    {
+        lock (before) { try { if (low == down) return; low = down; Apply(down ? 3 : 10); } catch (Exception e) { Problem(e); } }
+    }
+
+    public void Look()
+    {
+        lock (before) { try { if (low || before.Count > 0) Apply(1); } catch (Exception e) { Problem(e); } }
+    }
+
+    bool told;
+    void Problem(Exception e) { if (!told) Console.Error.WriteLine("  (could not change the volume of other apps: " + e.Message + ")"); told = true; }
+}
+
 // Mixes all channels into one and lowers the rate by averaging
 public class Squeeze
 {
@@ -4649,6 +5094,9 @@ public static class Listener
     static readonly Stream Out = Console.OpenStandardOutput();
     static readonly Stopwatch Clock = new Stopwatch();
     static long sent;  // samples
+    static readonly Mixer Others = new Mixer(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Symphony", "volumes.txt"));
+
+    static void Leave(int code) { Others.Turn(false); Environment.Exit(code); }  // never leave other apps quiet
 
     static void Check(int result, string what)
     {
@@ -4727,16 +5175,29 @@ public static class Listener
         finally { client.Stop(); Marshal.ReleaseComObject(reader); Marshal.ReleaseComObject(client); }
     }
 
-    public static void Run()
+    public static void Run(bool mix)
     {
         Thread watch = new Thread(delegate()
         {
-            Stream input = Console.OpenStandardInput();
-            while (input.ReadByte() >= 0) { }
-            Environment.Exit(0);
+            // Symphony writes LOW when you start talking to her and BACK when you are done
+            StreamReader input = new StreamReader(Console.OpenStandardInput());
+            string line;
+            try
+            {
+                while ((line = input.ReadLine()) != null)
+                {
+                    if (line == "LOW" && mix) Others.Turn(true);
+                    if (line == "BACK") Others.Turn(false);
+                }
+            }
+            catch (Exception) { }  // Linux was shut down
+            Leave(0);
         });
         watch.IsBackground = true;
         watch.Start();
+        Thread look = new Thread(delegate() { while (true) { Others.Look(); Thread.Sleep(1000); } });
+        look.IsBackground = true;
+        if (mix) look.Start();
         Thread work = new Thread(delegate()
         {
             Clock.Start();
@@ -4745,11 +5206,11 @@ public static class Listener
             {
                 double began = Clock.Elapsed.TotalSeconds;
                 try { Record((IMMDeviceEnumerator)new DeviceEnumerator()); failed = 0; }
-                catch (IOException) { Environment.Exit(0); }  // Symphony closed the pipe
+                catch (IOException) { Leave(0); }  // Symphony closed the pipe
                 catch (Exception e)
                 {
                     if (Clock.Elapsed.TotalSeconds - began > 10) failed = 0;
-                    if (++failed >= 5) { Console.Error.WriteLine("  (laptop sound: " + e.Message + ")"); Environment.Exit(3); }
+                    if (++failed >= 5) { Console.Error.WriteLine("  (laptop sound: " + e.Message + ")"); Leave(3); }
                     Thread.Sleep(1000);
                 }
             }
@@ -4762,7 +5223,7 @@ public static class Listener
 '@
 try {
     Add-Type -IgnoreWarnings -TypeDefinition $code
-    [Listener]::Run()
+    [Listener]::Run($Mix.IsPresent)
 }
 catch {
     [Console]::Error.WriteLine("  (laptop sound: $_)")

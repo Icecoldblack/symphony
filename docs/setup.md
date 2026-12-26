@@ -46,7 +46,7 @@ If it says 1, run `wsl --set-version Ubuntu 2`.
    | Type | To |
    | --- | --- |
    | 1 | Teach her your voice. Without this she answers to anyone. |
-   | 2 | Connect Spotify (see step 3 first) |
+   | 2 | Connect Spotify, or sign in again (see step 3 first) |
    | 3 | Do both |
    | 4 | Test your microphone and speakers |
    | 5 | Change your name or city |

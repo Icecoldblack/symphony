@@ -34,7 +34,7 @@ not work on a Mac. New to WSL? The [setup guide](docs/setup.md) starts from zero
 | --- | --- |
 | "Open VS Code and Spotify" | Opens any installed app or common website |
 | "Open the CampusMaps project" | Opens that folder in VS Code |
-| "Play music" or "Play some jazz" | Carries on with your music, or finds a playlist |
+| "Play music" or "Play my gym playlist" | Carries on with your music, or plays your playlist |
 | "Play Off the Wall by Michael Jackson" | Plays that song on Spotify (needs Premium) |
 | "Pause the music", "Turn it up a little", "Volume 40" | Controls sound and media |
 | "Set a 10 minute timer" | Chimes and tells you when it is done |
