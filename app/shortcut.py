@@ -1,0 +1,72 @@
+"""The keyboard shortcut that wakes her up without saying her name.
+
+The island asks Windows for this one combination and tells us when it is pressed. Windows never
+tells it about anything else you type.
+"""
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))  # find our own files even in Python's safe mode
+
+from settings import HOME, SHORTCUT
+
+SAVED = HOME / "shortcut.txt"
+# Windows adds these numbers together to know which keys have to be held down
+HOLD = {"ctrl": (2, "Ctrl"), "control": (2, "Ctrl"), "alt": (1, "Alt"), "shift": (4, "Shift"), "win": (8, "Win"), "windows": (8, "Win")}
+
+
+def read_keys(text):
+    """Turn "ctrl+alt+y" into (3, 89, "Ctrl + Alt + Y"), which is what Windows needs. None if it can't be used."""
+    parts = [p for p in re.split(r"[\s+]+", text.lower()) if p]
+    if not parts:
+        return None
+    *held, key = parts
+    if any(h not in HOLD for h in held):
+        return None
+    held = dict(HOLD[h] for h in held)  # the same key twice only counts once
+    # With only one key held, it could take over things like Ctrl + C in every app
+    if len(held) < 2:
+        return None
+    if re.fullmatch(r"[a-z0-9]", key):
+        code = ord(key.upper())
+    elif key == "space":
+        code = 32
+    elif re.fullmatch(r"f([1-9]|1[01])", key):  # Windows keeps F12 for itself
+        code = 111 + int(key[1:])
+    else:
+        return None
+    names = [name for number, name in ((2, "Ctrl"), (8, "Win"), (1, "Alt"), (4, "Shift")) if number in held]
+    return sum(held), code, " + ".join(names + [key.title()])
+
+
+def load():
+    """The shortcut to use, or None if it was turned off."""
+    try:
+        text = SAVED.read_text().strip()
+    except (OSError, ValueError):
+        text = SHORTCUT
+    return None if text == "off" else read_keys(text) or read_keys(SHORTCUT)
+
+
+def main():
+    """Setup runs this to change it."""
+    now = load()
+    print(f"\nYour shortcut is {now[2] if now else 'off'}. Press it and talk, without saying her name.")
+    while True:
+        print("Type a new one, like ctrl+alt+j. Type off to turn it off, or just press Enter to keep it:", flush=True)
+        text = sys.stdin.readline().strip().lower()
+        if not text:
+            print("Kept how it was.")
+            return
+        keys = read_keys(text)
+        if keys or text == "off":
+            HOME.mkdir(exist_ok=True)
+            SAVED.write_text(text)
+            print(f"Saved. {'Press ' + keys[2] + ' to talk to her.' if keys else 'The shortcut is off.'}")
+            return
+        print("That one won't work. Hold at least two of Ctrl, Alt, Shift and Win, plus a letter, a number, Space or F1 to F11.")
+
+
+if __name__ == "__main__":
+    main()

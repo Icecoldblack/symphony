@@ -38,6 +38,8 @@ GOODBYES = _named("Later, NAME.", "Peace out.", "Alright, see ya.", "Bye. I'll j
 SHUTDOWNS = _named("Alright, clocking out. Later, NAME.", "Shutting down. Try not to miss me.", "Goodnight, NAME.")
 IM_UP = _named("I'm up, NAME. Just say Hey Symphony.")[0]
 CANT_HEAR = "I can't hear your microphone. Check that it's on and not muted. I'll keep trying."
+ONLY_RECORDING = "I'm recording. Click the red dot when you want me to stop."
+SHORTCUT_TAKEN = "Another app already uses {keys}, so I can't. Run setup and pick 7 to choose a different one."
 NOT_SURE_ITS_YOU = _named("Was that you, NAME? Say it again.")[0]
 
 # Her maker stays the same no matter who is using her

@@ -1,8 +1,8 @@
-"""Say "Hey Symphony" and talk. This is the main program that ties everything together.
+"""Say "Hey Symphony", or press the shortcut, and talk. This is the main program that ties everything together.
 
 The loop is simple:
-  1. Listen for the wake phrase.
-  2. Check that it is the owner's voice.
+  1. Listen for the wake phrase or the keyboard shortcut.
+  2. Check that it is the owner's voice. The shortcut skips this.
   3. Record the request and turn it into text.
   4. If it is a command, do it. If it needs live facts, search the web. Otherwise ask the model.
   5. Say the answer, then wait a few seconds for a follow up.
@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).parent))  # find our own files even in Pyt
 import numpy as np
 
 import phrases
+import shortcut
 from audio import Mic, chime, loudness, record_request
 from brain import Brain
 from popup import Popup
@@ -177,7 +178,11 @@ def main():
     recent = collections.deque(maxlen=WINDOW)  # the last two seconds of sound
     volumes = collections.deque(maxlen=60)     # used to learn how loud the room is
     almost, hide_at = 0.0, 0.0
-    print("\n" + READY, flush=True)
+    called, keys = threading.Event(), shortcut.load()  # called is set when the shortcut is pressed
+    popup.on_talk = called.set
+    popup.on_taken = lambda: skills.meetings.notices.append(phrases.SHORTCUT_TAKEN.format(keys=keys[2]))
+    popup.listen_for(keys)
+    print("\n" + READY + (f" Or press {keys[2]}." if keys else ""), flush=True)
     popup.send("READY")
     popup.show(phrases.IM_UP, "Ready")  # so you know when you can start talking to her
     hide_at, told_deaf = time.time() + 5, False
@@ -207,14 +212,23 @@ def main():
             print(f"  ({text})", flush=True)
             popup.show(text, "Notes")  # shown without a sound, in case you are in another call
             hide_at = time.time() + 9
-        if not wake.heard(chunk):
+        pressed = called.is_set()
+        if pressed:
+            called.clear()
+            print("\n  (the shortcut was pressed)", flush=True)
+            if skills.meetings.on or mic.trouble:  # she can't talk now, so say why
+                popup.show(phrases.ONLY_RECORDING if skills.meetings.on else phrases.CANT_HEAR, "Busy")
+                hide_at = time.time() + 6
+                continue
+            almost = hide_at = 0.0
+        elif not wake.heard(chunk):
             continue
         if skills.meetings.on:
             quiet_stop(mic, float(np.percentile(volumes, 25)), ears, skills, voice, b"".join(recent))
             wake.reset()
             continue
 
-        if voice:
+        if voice and not pressed:  # whoever pressed it is already sitting at your laptop
             match = voice.score(b"".join(recent))
             second_try = match >= ALMOST and time.time() - almost < 10
             if match < voice.limit and not second_try:
@@ -239,6 +253,7 @@ def main():
         mic.flush()
         wake.reset()
         volumes.clear()
+        called.clear()  # pressing it during a chat should not start another one
         print("\n" + READY, flush=True)
 
 

@@ -14,6 +14,7 @@ WHISPER = "base.en"                  # speech to text model. "small.en" is bette
 FOLLOW_UP_SECONDS = 6    # how long she keeps listening after an answer
 MEMORY = 12              # how many past messages she can see in one chat
 MAX_ANSWER_TOKENS = 220  # keeps spoken answers short
+SHORTCUT = "Ctrl+Alt+Y"  # wakes her up from the keyboard. Setup can change it
 
 # Where her files live inside Linux
 HOME = Path.home() / ".symphony"

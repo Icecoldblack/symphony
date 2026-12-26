@@ -17,6 +17,7 @@ class Popup:
     def __init__(self):
         self.p, self.lock, self.ready = None, threading.Lock(), False
         self.recording, self.on_exit, self.on_stop = None, lambda: None, lambda: None
+        self.shortcut, self.on_talk, self.on_taken = None, lambda: None, lambda: None
         self._open("popup.ps1")
 
     def _open(self, name):
@@ -31,12 +32,17 @@ class Popup:
             print(f"  (no popup window: {e})", flush=True)  # she still works, just without a window
 
     def _hear(self, p):
-        """The popup can talk back: it writes STOP when the red dot is clicked."""
+        """The popup can talk back: STOP when the red dot is clicked, TALK when the shortcut is pressed."""
         for line in p.stdout:
             text = line.decode(errors="replace").strip()
             if text == "STOP":
                 print("  (the red dot was clicked)", flush=True)
                 self.on_stop()
+            elif text == "TALK":
+                self.on_talk()
+            elif text == "SHORTCUT taken":
+                print("  (another app already uses the shortcut)", flush=True)
+                self.on_taken()
             elif text:
                 print(f"  (popup: {text})", flush=True)
 
@@ -49,6 +55,8 @@ class Popup:
         if name == "popup.ps1":  # the island could not run here, so use the simpler card
             print(f"  (the island closed with code {code}, opening the simple popup)", flush=True)
             self._open("popup_basic.ps1")
+            if self.shortcut:
+                print("  (the simple popup can't use the keyboard shortcut)", flush=True)
             if self.ready:
                 self.send("READY")
             if self.recording:
@@ -62,6 +70,12 @@ class Popup:
         """Show the red dot with a clock while recording. None hides it."""
         self.recording = began
         self.send("REC", str(int(time.time() - began)) if began else "off")
+
+    def listen_for(self, keys):
+        """Ask for the keyboard shortcut. keys comes from shortcut.py. Only the island can do this."""
+        self.shortcut = keys
+        if keys:
+            self.send("SHORTCUT", "{} {} {}".format(*keys))
 
     def send(self, cmd, text=""):
         self.ready = self.ready or cmd == "READY"

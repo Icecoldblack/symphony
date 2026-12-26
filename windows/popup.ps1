@@ -215,6 +215,58 @@ public class IslandView : FrameworkElement
     }
 }
 
+// The keyboard shortcut. Windows only reports this one combination, never anything else you type.
+public static class Shortcut
+{
+    [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr window, int id, uint hold, uint key);
+    [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr window, int id);
+    const int Id = 1, Pressed = 0x0312;  // Pressed is WM_HOTKEY, the message Windows sends
+    const uint NoRepeat = 0x4000;        // holding it down counts as one press
+    public static string Name = "";      // like "Ctrl + Alt + Y", or empty while there is none
+    public static Action Changed;
+    static DispatcherTimer again;
+    static bool listening;
+
+    static void Tell(string line) { Console.Out.WriteLine(line); Console.Out.Flush(); }
+
+    // The order looks like "3 89 Ctrl + Alt + Y": the keys to hold, the last key, and how to show it
+    public static void Use(string order)
+    {
+        string[] part = order.Split(new char[] { ' ' }, 3);
+        uint hold = uint.Parse(part[0]) | NoRepeat, key = uint.Parse(part[1]);
+        if (!listening) { listening = true; ComponentDispatcher.ThreadFilterMessage += Hear; }
+        if (again != null) again.Stop();
+        UnregisterHotKey(IntPtr.Zero, Id);
+        Name = "";
+        if (Try(hold, key, part[2])) return;
+        // After a restart the old island can hold it for a moment, so keep trying before giving up
+        int left = 15;
+        again = new DispatcherTimer();
+        again.Interval = TimeSpan.FromSeconds(1);
+        again.Tick += delegate
+        {
+            if (Try(hold, key, part[2])) again.Stop();
+            else if (--left <= 0) { again.Stop(); Tell("SHORTCUT taken"); }
+        };
+        again.Start();
+    }
+
+    static bool Try(uint hold, uint key, string name)
+    {
+        if (!RegisterHotKey(IntPtr.Zero, Id, hold, key)) return false;
+        Name = name;
+        if (Changed != null) Changed();
+        return true;
+    }
+
+    static void Hear(ref MSG m, ref bool handled)
+    {
+        if (m.message != Pressed || m.wParam.ToInt64() != Id) return;
+        handled = true;
+        Tell("TALK");
+    }
+}
+
 public static class Island
 {
     [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
@@ -223,13 +275,19 @@ public static class Island
     static Window win;
     static IslandView view;
     static Forms.NotifyIcon tray;
-    static bool moving;
+    static bool moving, ready;
     static Forms.ToolStripItem stop;
 
     static void Leave(int code) { if (tray != null) tray.Visible = false; Environment.Exit(code); }
 
     // The listener reads this line and finishes the meeting notes
     static void AskToStop() { Console.Out.WriteLine("STOP"); Console.Out.Flush(); }
+
+    // What the tray icon says when the mouse is over it. Windows allows 63 letters.
+    static void ShowIdle()
+    {
+        tray.Text = "Symphony is listening. " + (Shortcut.Name == "" ? "Say Hey Symphony" : "Shortcut: " + Shortcut.Name);
+    }
 
     static void Place()
     {
@@ -259,8 +317,9 @@ public static class Island
         switch (cmd)
         {
             case "READY":
-                tray.Text = "Symphony is listening for Hey Symphony";
-                tray.ShowBalloonTip(4000, "Symphony is ready", "Just say \"Hey Symphony\".", Forms.ToolTipIcon.None);
+                ready = true;
+                ShowIdle();
+                tray.ShowBalloonTip(4000, "Symphony is ready", "Just say \"Hey Symphony\"" + (Shortcut.Name == "" ? "." : " or press " + Shortcut.Name + "."), Forms.ToolTipIcon.None);
                 break;
             case "SHOW":
                 view.Clear(); view.Mode = "listen"; view.Open(); Appear();
@@ -270,9 +329,10 @@ public static class Island
                 if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out from)) from = -1;  // "off"
                 view.Record(from);
                 stop.Visible = from >= 0;
-                tray.Text = from < 0 ? "Symphony is listening for Hey Symphony" : "Symphony is recording a meeting";
+                if (from < 0) ShowIdle(); else tray.Text = "Symphony is recording a meeting";
                 if (from >= 0) Appear();
                 break;
+            case "SHORTCUT": Shortcut.Use(text); break;
             case "HIDE": view.Wanted = false; break;
             case "CLEAR": view.Clear(); break;
             case "STATUS":
@@ -314,6 +374,7 @@ public static class Island
         view = new IslandView();
         view.Closed = delegate { Leave(10); };
         view.Stopped = AskToStop;
+        Shortcut.Changed = delegate { if (ready && !view.Recording) ShowIdle(); };
         win = new Window();
         win.Title = "Symphony"; win.WindowStyle = WindowStyle.None; win.ResizeMode = ResizeMode.NoResize;
         win.AllowsTransparency = true; win.Background = null; win.Topmost = true;
