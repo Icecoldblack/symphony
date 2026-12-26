@@ -42,7 +42,7 @@ to that file with `git checkout Setup-Symphony.bat` before you commit.
 ## What I look for
 
 * **Simple code.** Clear names, short methods, and comments that say why.
-* **Private by default.** Nothing gets sent online unless the feature needs it, and the README has to say so.
+* **Private by default.** Nothing gets sent online unless the feature needs it, and the [privacy page](docs/privacy.md) has to say so.
 * **Safe commands.** She can't delete files, close apps or shut down the computer, and I want to keep it that way.
   Nothing from a web page should ever be able to run a command.
 * **Free to use.** No feature should need a paid AI service.

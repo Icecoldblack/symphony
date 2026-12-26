@@ -1833,7 +1833,7 @@ cat > "$S/popup.py" <<'FILE_END'
 """Talks to the island window on the Windows side.
 
 The window is a separate Windows program (windows/popup.ps1). We start it and send it one short
-command per line, such as "SHOW" or "SAY Opening Spotify." See the table in the README.
+command per line, such as "SHOW" or "SAY Opening Spotify." See the table in docs/how-it-works.md.
 """
 import os
 import subprocess
