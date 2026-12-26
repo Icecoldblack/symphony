@@ -16,6 +16,10 @@ SAVED = HOME / "shortcut.txt"
 HOLD = {"ctrl": (2, "Ctrl"), "control": (2, "Ctrl"), "alt": (1, "Alt"), "shift": (4, "Shift"), "win": (8, "Win"), "windows": (8, "Win")}
 
 
+# What setup offers. "~" is what you get by really pressing Shift and `, so that works too.
+CHOICES = {"1": "shift+`", "2": "alt+`", "3": "ctrl+alt+y", "4": "off", "~": "shift+`"}
+
+
 def read_keys(text):
     """Turn "ctrl+alt+y" into (3, 89, "Ctrl + Alt + Y"), which is what Windows needs. None if it can't be used."""
     parts = [p for p in re.split(r"[\s+]+", text.lower()) if p and p != "and"]
@@ -57,9 +61,14 @@ def main():
     """Setup runs this to change it."""
     now = load()
     print(f"\nYour shortcut is {now[2] if now else 'off'}. Press it and talk, without saying her name.")
+    print("  1 = Shift + `   (the key above Tab)")
+    print("  2 = Alt + `")
+    print("  3 = Ctrl + Alt + Y")
+    print("  4 = no shortcut")
     while True:
-        print("Type a new one, like ctrl+alt+j. Type off to turn it off, or just press Enter to keep it:", flush=True)
+        print("Type a number and press Enter. For other keys, type their names, like ctrl+alt+j. Or just press Enter to keep it:", flush=True)
         text = sys.stdin.readline().strip().lower()
+        text = CHOICES.get(text, text)
         if not text:
             print("Kept how it was.")
             return

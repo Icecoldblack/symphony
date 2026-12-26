@@ -45,6 +45,16 @@ def test_changing_it_in_setup(monkeypatch, tmp_path, capsys):
     assert shortcut.load()[2] == "Ctrl + Alt + Y"
 
 
+@pytest.mark.parametrize("typed, name", [("1", "Shift + `"), ("~", "Shift + `"), ("2", "Alt + `"), ("3", "Ctrl + Alt + Y"), ("4", None), ("", "Ctrl + Alt + Y")])
+def test_picking_a_number_in_setup(monkeypatch, tmp_path, typed, name):
+    monkeypatch.setattr(shortcut, "HOME", tmp_path)
+    monkeypatch.setattr(shortcut, "SAVED", tmp_path / "shortcut.txt")
+    monkeypatch.setattr("sys.stdin", io.StringIO(typed + "\n"))
+    shortcut.main()
+    keys = shortcut.load()
+    assert (keys and keys[2]) == name
+
+
 def test_the_popup_passes_it_on():
     p, heard = Popup.__new__(Popup), []
     p.on_talk, p.on_taken = lambda: heard.append("talk"), lambda: heard.append("taken")
