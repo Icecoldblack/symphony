@@ -54,6 +54,8 @@ to that file with `git checkout Setup-Symphony.bat` before you commit.
 | --- | --- |
 | What she can do | `app/skills.py` |
 | Her personality and fixed lines | `app/phrases.py` |
+| How people ask for music and volume | `app/wording.py`, `app/spotify.py` |
+| Coding projects | `app/projects.py` |
 | Routines and memory | `app/routines.py`, `app/memory.py` |
 | Meeting notes | `app/meetings.py`, `windows/listen.ps1` |
 | Google Calendar | `app/agenda.py`, `app/planner.py` |

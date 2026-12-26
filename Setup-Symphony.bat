@@ -159,6 +159,10 @@ FRAME = re.compile(r"\b(?:what's|what're|whats|what|is|are|be|do|does|did|i've|i
                    r"busy|free|doing|supposed|need|today's|tomorrow's|list|rundown|lined|left|else|know|let|want|wanna|quick|quickly|by|now)\b")
 MINE = re.compile(r"\b(?:my|the|our) (?:google |school |work |personal )?(?:calendar|calender|schedule|agenda)\b|\bwhat(?:'s| is) on (?:google )?calendar\b")
 CHANGE = re.compile(r"(?:open|launch|pull up|go to|add|put|create|make|set|schedule|book|mark|delete|remove|cancel|move|change|reschedule|connect|clear|share|sync|how (?:do|can|to|would|did))\b")
+TOMORROW_NEWS = re.compile(r"what(?:'s| is) (?:happening|going on|up|planned)")
+CONNECTED = re.compile(r"(?:do you have access|are you (?:connected|linked|hooked up)|can you (?:connect|get)|do you (?:know|use|see|have)|can you (?:access|use)|is|are you able to access) "
+                       r"(?:to )?(?:my |the )?(?:google )?calend[ae]r(?: (?:connected|linked|hooked up|working))?")
+BUSY = re.compile(r"when(?:'s| is| am| are)? (?:i |my )?(?:free|busy|available)(?: time)?")
 HAS = re.compile(r"(?:do i|don't i|will i) have (?:a |an |any |my |the )?(.+)|(?:is|are) (?:there|my) (?:a |an |any )?(.+)")
 BRIEF = re.compile(r"(?:(?:good )?morning|good (?:afternoon|evening)|(?:brief|update|catch) me(?: up)?|(?:(?:give|read|tell) me |what(?:'s| is) |start |do |run |play |i want |can i (?:get|have) )?(?:my |the |a )?"
                    r"(?:quick )?(?:(?:morning|daily|day|evening|nightly|today's|tomorrow's) )?(?:brief|briefing|rundown|run down|debrief|summary)(?: of (?:my|the) day)?)"
@@ -295,6 +299,9 @@ class Agenda:
         """Return what is being asked as a tuple, or None if it isn't about the calendar."""
         today = today or dt.date.today()
         s = s.replace("\u2019", "'").strip(" .?!")
+        s = re.sub(r"[ ,]+(?:please|for me|thanks|thank you)$", "", s)
+        if CONNECTED.fullmatch(s):
+            return ("connected",)
         s = re.sub(r"^(?:(?:can|could|will|would) you |please |hey |so |and |okay |ok |just )+(?!see\b|read\b|look\b|check\b|access\b)", "", s)
         if NEXT.fullmatch(s) or s in ("what's next", "what is next", "what's next for me"):
             return ("next",)
@@ -309,8 +316,8 @@ class Agenda:
                 rest = when[3]
             elif re.search(r"\bmy week\b", s):
                 when = self._when("week", today)
-            elif s.startswith(("what do i have", "what am i", "do i have")) and not re.search(r"calendar|schedule|agenda|coming up|going on|planned", s) and not at:
-                return None  # "what do I have" on its own is not clear enough
+            elif s.startswith(("what am i", "do i have")) and not re.search(r"calendar|schedule|agenda|coming up|going on|planned", s) and not at:
+                return None  # "what am I doing" on its own is not clear enough
             if re.sub(r"[ ,]+", "", FILLER.sub("", rest)):
                 return None  # there is more to it, like "what do I have to do to learn Python"
             first, last, name = when[:3] if when else (today, today, "today")
@@ -322,7 +329,7 @@ class Agenda:
 
     def _loose(self, s, today):
         """Catch the many other ways to ask, like "can you read my calendar and tell me what I got tomorrow"."""
-        if CHANGE.match(s):
+        if CHANGE.match(s) or re.match(r"who\b", s):
             return None
         at, rest = self._clock(s)
         when = self._when(rest, today)
@@ -331,8 +338,16 @@ class Agenda:
             return ("days", first, last, name, at, False)
         if not when and (m := re.search(r"\bmy (day|week)\b", s)) and not re.sub(r"[ ,.?!]+", "", FRAME.sub("", rest)):
             return ("days", *self._when("week" if m.group(1) == "week" else "today", today)[:3], at, False)
+        # "Calendar for Friday", "check calendar" or "what events do I have". The word alone means your Google Calendar
+        left = " ".join((when[3] if when else rest).split()).strip(" ,")
+        events = r"(?:events?|meetings?|appointments?|class(?:es)?|plans)"
+        if (re.search(r"(?<!\ba )\b(?:calend[ae]r|agenda)\b", s) or re.search(rf"\b{events} do i have\b|\bdo i have (?:any )?{events}\b", s)) \
+                and not re.sub(r"[ ,.?!]+", "", FRAME.sub("", left)):
+            return ("days", first, last, name, at, False)
         if not when:
             return None
+        if TOMORROW_NEWS.fullmatch(left) or BUSY.fullmatch(left):
+            return ("days", first, last, name, at, False)
         about_me = re.search(r"\b(?:i|i've|i'm|my|me|plans?|agenda|schedule|is there|are there|any (?:events?|meetings?|appointments?|class(?:es)?))\b", s)
         if about_me and not re.sub(r"[ ,.?!]+", "", FRAME.sub("", when[3])):
             return ("days", first, last, name, at, False)
@@ -355,6 +370,8 @@ class Agenda:
 
     def answer(self, asked, now):
         coming = [e for e in self.events if e["end"] > now]
+        if asked[0] == "connected":
+            return "Yes, I'm connected to your Google Calendar. Ask me what you have today, or tell me to add something."
         if asked[0] == "next":
             timed = [e for e in coming if not e["all_day"] and e["start"] > now]
             return f"Next up is {self._full(timed[0], now)}." if timed else f"There's nothing on your calendar for the next {AHEAD} days."
@@ -1454,10 +1471,10 @@ SYSTEM = (
     "correct answer first, never let a joke replace it, and don't joke when they are upset or it is serious. "
     f"{'Use their name only now and then. ' if OWNER else ''}Do not overdo slang. Your words are read aloud, so answer "
     "in one to three short plain sentences with no markdown, lists, emoji or code. "
-    "You can open apps, control music, set timers, check the calendar, add reminders to it, record meetings and write notes, check weather and search the web, but only "
-    "from clear commands. If you are asked to do one of those here, the command was not "
-    "understood: say so briefly and suggest a simpler wording, like 'pause the music' or 'what "
-    "do I have today'. Never claim that you did something. You cannot see "
+    "You can open apps and coding projects, control music, set timers, check the calendar, add reminders to it, record meetings and write notes, check weather and search the web, but only "
+    "from clear commands. The calendar always means their Google Calendar, and music means Spotify. If you are asked to do one of "
+    "those here, you can do it, but the words did not come through clearly. So never say that you can't: say you didn't catch that "
+    "and suggest a simpler wording, like 'play music', 'turn it up' or 'what do I have today'. Never claim that you did something. You cannot see "
     "files or email. When web results are given, answer only from them. "
     "You are only software: you have no sensors, eyes or live information, so never state or guess "
     f"the current weather, news, scores, prices or what is going on around {THEM}. If they say something "
@@ -1562,7 +1579,10 @@ EVENT = re.compile(rf"{MAKE}\b(.*?)\b(?:to|on|in|into|for)? ?{CAL}\b(.*)", re.I)
 EVENT_LAST = re.compile(rf"(.+?)[ ,.;]+(?:so |and )?(?:please |can you |could you |will you )*{MAKE} (?:that|it|this)(?: down)? (?:to|on|in|into) {CAL}", re.I)
 # "Create an event called X", "schedule a meeting with Y"
 NEW_EVENT = re.compile(rf"{MAKE} (?:a |an |another )?(?:new )?((?:event|appointment|meeting)\b.+)", re.I)
-SCHEDULE = re.compile(r"schedule (?!looks?\b|is\b|was\b)(.+)", re.I)
+SCHEDULE = re.compile(r"(?:schedule|block(?: off| out)?) (?!looks?\b|is\b|was\b)(.+)", re.I)
+# Changing or deleting, which she can't do
+ALTER = re.compile(r"(?:delete|remove|cancel|move|change|reschedule|clear|edit|push|take)\b(?=.*\b(?:calend[ae]r|events?|meetings?|appointments?|class|exam)\b).*|"
+                   r"(?:move|reschedule|push) .+ (?:to|back to|until|from) .*(?:\d|noon|" + "|".join(DAYS) + r"|tomorrow|today|tonight).*", re.I)
 SOUNDS_LIKE_IT = re.compile(rf"\b(?:remind me (?:to|about|on|at)|{MAKE} (?:me )?(?:a |an )?(?:calendar )?(?:reminder|event)|(?:to|on|in) {CAL})\b", re.I)
 UNDO = re.compile(r"(?:undo|undo that|undo it|take that off(?: my calendar)?|(?:cancel|delete|remove) (?:that|it|that (?:reminder|event)|the (?:reminder|event)))", re.I)
 CLOCK = re.compile(r"\b(?:(?:at|around|by) )?(\d{1,2})(?::(\d\d))? ?([ap])\.?m\b\.?|\b(?:at|around|by) (\d{1,2})(?::(\d\d))?(?! ?(?:st|nd|rd|th|minutes?|hours?|days?|people|percent)\b)(?:\b| o'?clock)|"
@@ -1679,6 +1699,13 @@ class Planner:
         if (m := SCHEDULE.fullmatch(s)) and re.search(r"\b(?:for|on|at)\b", s, re.I) and find_day(m.group(1), now.date())[0]:
             return m.group(1), False
         return None
+
+    def change(self, s):
+        """"Take gym off my calendar". She can't, so she opens it for you instead of only saying no."""
+        if not ALTER.fullmatch(s):
+            return None
+        self.open_url("https://calendar.google.com")
+        return "I can add to your Google Calendar, but I can't change or delete what's on it. I opened it so you can."
 
     @staticmethod
     def missed(s):
@@ -1925,6 +1952,117 @@ class Popup:
         self.send("SAY", text)
         self.send("STATUS", status)
 FILE_END
+cat > "$S/projects.py" <<'FILE_END'
+"""Opens your coding projects in VS Code: "open CampusMaps".
+
+A project is any folder in one of the places listed in settings.py. She only reads the names of
+the folders, never what is inside them.
+"""
+import difflib
+import os
+import re
+import time
+from pathlib import Path
+
+from settings import HOME, PROJECT_PLACES
+
+# Folders that Windows makes in everyone's home folder, so they aren't projects
+WINDOWS_FOLDERS = {"appdata", "contacts", "crossdevice", "desktop", "documents", "downloads", "favorites", "links", "music", "new folder",
+                   "pictures", "saved games", "searches", "videos", "3d objects", "source", "node_modules", "venv", "__pycache__"}
+COUNT = {w: str(n) for n, w in enumerate("zero one two three four five six seven eight nine ten".split())}
+COUNT.update({"ii": "2", "iii": "3", "iv": "4"})
+
+
+def squash(name):
+    """How a name sounds: "Hacklanta-ii", "hacklanta 2" and "Hacklanta two" all become "hacklanta2"."""
+    return "".join(COUNT.get(w, w) for w in re.findall(r"[^\W\d_]+|\d+", name.lower()))
+
+
+def quoted(text):
+    """Text for PowerShell. It also counts curly quotes as quotes, so those are doubled too."""
+    return "'" + re.sub("(['\u2018\u2019\u201a\u201b])", r"\1\1", str(text)) + "'"
+
+
+class Projects:
+    def __init__(self, places=PROJECT_PLACES):
+        self.places, self.seen, self.read_at = places, {}, 0.0
+        self.home, self.drive = None, ""
+        try:
+            # Setup saved where the popup is, like C:\Users\Sam\AppData\Local\Symphony\popup.ps1
+            m = re.match(r"([A-Za-z]:)(\\.+?)\\AppData\\", (HOME / "popup.path").read_text().strip())
+        except (OSError, ValueError):
+            m = None
+        if m:
+            self.drive = m.group(1)
+            self.home = self._linux(m.group(1) + m.group(2))
+
+    @staticmethod
+    def _linux(path):
+        return Path(f"/mnt/{path[0].lower()}{path[2:]}".replace("\\", "/"))
+
+    def windows(self, path):
+        """/mnt/c/Users/Sam/CampusMaps is C:\\Users\\Sam\\CampusMaps on the Windows side."""
+        return self.drive + str(path)[len(f"/mnt/{self.drive[0].lower()}"):].replace("/", "\\")
+
+    def all(self):
+        """Every project as {name: folder}. Looked up again when asked, so new ones work right away."""
+        if self.home and time.time() - self.read_at > 10:
+            found = {}
+            for place in self.places:
+                for folder in sorted(self.home.glob(place)) if "*" in place else [self.home / place]:
+                    try:
+                        inside = sorted(os.scandir(folder), key=lambda f: f.name.lower())
+                    except OSError:
+                        continue  # this person doesn't have that folder
+                    for f in inside:
+                        # Links are skipped, because Windows hides some in the home folder that nobody can open
+                        if f.is_dir(follow_symlinks=False) and f.name.lower() not in WINDOWS_FOLDERS and not f.name.startswith((".", "_", "$", "OneDrive")):
+                            found.setdefault(f.name, Path(f.path))
+            for place in self.places:
+                found.pop(place, None)  # IdeaProjects holds projects, but isn't one
+            self.seen, self.read_at = found, time.time()
+        return self.seen
+
+    def exact(self, said):
+        """The project with exactly this name, or None. Also None if two are called that, so she can ask."""
+        want = squash(said)
+        same = [name for name in self.all() if want and squash(name) == want]
+        return same[0] if len(same) == 1 else None
+
+    def find(self, said, among=None, sure=False):
+        """The names that fit best. More than one means she has to ask. sure means you said it is a project,
+        so even a short part of a name counts."""
+        sure = sure or bool(among)
+        names, want = among or list(self.all()), squash(said)
+        if not want:
+            return []
+        for fits in (lambda n: n == want,
+                     lambda n: (sure or len(want) > 3) and n.startswith(want),
+                     lambda n: (sure or len(want) > 4) and want in n):
+            if hits := [n for n in names if fits(squash(n))]:
+                return hits
+        close = {squash(n): n for n in names}
+        return [close[c] for c in difflib.get_close_matches(want, close, 1, 0.8)]
+
+    def vs_code(self):
+        """Where VS Code is, or None."""
+        for place in (self.home / "AppData/Local/Programs", self.home.parent.parent / "Program Files", Path("/mnt/c/Program Files")):
+            code = place / "Microsoft VS Code/Code.exe"
+            if code.exists():
+                return code
+        return None
+
+    def open(self, name, run):
+        """Open it, and return how to say what was opened."""
+        folder, code = self.windows(self.all()[name]), self.vs_code()
+        if not code:
+            run("explorer.exe", folder)
+            return f"{name} in File Explorer, since I couldn't find VS Code"
+        # Through PowerShell, so VS Code doesn't belong to her and stays open when she is turned off
+        run("System32/WindowsPowerShell/v1.0/powershell.exe", "-NoProfile", "-Command",
+            f"Start-Process -FilePath {quoted(self.windows(code))} -ArgumentList ([char]34 + {quoted(folder)} + [char]34)")
+        return f"{name} in VS Code"
+FILE_END
 cat > "$S/routines.py" <<'FILE_END'
 """One phrase that does several things, like "work mode"."""
 import json
@@ -1939,7 +2077,7 @@ STARTERS = {
 # A new command can only start with one of these. That is how "open Discord and play Drake" is two
 # commands, while "open Word and Excel" and "play Salt and Pepper" stay in one piece.
 VERBS = (r"open|launch|start|pull up|bring up|go to|play|put on|pause|resume|unpause|stop|skip|next|mute|unmute|"
-         r"set|turn|crank|lower|raise|volume|google|search|check|tell me|what|lock|cancel")
+         r"set|turn|crank|lower|raise|increase|decrease|reduce|volume|google|search|check|tell me|what|lock|cancel")
 _BREAK = re.compile(rf"(?:\s*[,;.]\s*(?:and\s+)?(?:then\s+)?|\s+and\s+(?:then\s+|also\s+)?|\s+then\s+)(?=(?:{VERBS})\b)", re.I)
 
 
@@ -2023,6 +2161,11 @@ FOLLOW_UP_SECONDS = 6    # how long she keeps listening after an answer
 MEMORY = 12              # how many past messages she can see in one chat
 MAX_ANSWER_TOKENS = 220  # keeps spoken answers short
 SHORTCUT = "Ctrl+Alt+Y"  # wakes her up from the keyboard. Setup can change it
+
+# Where she looks for coding projects, starting from your Windows home folder. "." is the home folder itself
+PROJECT_PLACES = [".", "Desktop", "Documents", "Projects", "Code", "dev", "repos", "source/repos", "GitHub", "Documents/GitHub",
+                  "IdeaProjects", "PycharmProjects", "WebstormProjects", "AndroidStudioProjects",
+                  "OneDrive*/Desktop", "OneDrive*/Documents", "OneDrive*/Documents/GitHub"]
 
 # Where her files live inside Linux
 HOME = Path.home() / ".symphony"
@@ -2156,8 +2299,10 @@ from agenda import Agenda
 from meetings import Meetings
 from memory import Memory
 from planner import Planner
+from projects import Projects
 from routines import Routines, split_steps
 from settings import CITY, WINDOWS
+from wording import NEXT_SONG, STOP_MUSIC, volume, wanted_song, wants_music
 
 SITES = {
     "youtube": "https://www.youtube.com", "google": "https://www.google.com",
@@ -2221,6 +2366,7 @@ class Skills:
         self.popup, self.apps, self.timers = popup, {}, []
         self.memory, self.routines, self.agenda = Memory(), Routines(), Agenda()
         self.planner = Planner(self.agenda, lambda url: self._url(url))
+        self.projects, self.which = Projects(), (0.0, [])  # which holds the names while she asks "which one?"
         self.meetings = Meetings(popup, self.agenda, self._open_file)
         self.tell = None  # set by the main loop, so a routine can say something before it is finished
         threading.Thread(target=self._load_apps, daemon=True).start()
@@ -2261,14 +2407,20 @@ class Skills:
                 return min(found, key=len)
         return None
 
-    def _open(self, target):
-        """Open one thing by name. Returns what was opened, or None."""
+    def _open(self, target, guess=True):
+        """Open one thing by name. Returns what was opened, or None. guess allows only part of a project's name."""
         name = re.sub(r"^(the|my|up)\s+", "", clean(target))
         name = re.sub(r"\s+(app|application|website|for me|please|now)$", "", name)
         name = ALIASES.get(name, name)
+        dotted = re.sub(r"\s+dot\s+", ".", target.lower()).strip(" .!?")
+        is_site = re.fullmatch(r"(www\.)?[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|org|net|edu|gov|io|ai|dev|app|co)", dotted)
         if name in SYSTEM_APPS:
             self._run(*SYSTEM_APPS[name])
             return name
+        # A project with exactly this name goes before an app that only sounds a bit like it
+        project = None if name in self.apps or name in SITES or is_site else self.projects.exact(name) or self.projects.exact(target)
+        if project:
+            return self.projects.open(project, self._run)
         app = self._find_app(name)
         if app:
             self._run("explorer.exe", "shell:AppsFolder\\" + self.apps[app])
@@ -2276,11 +2428,11 @@ class Skills:
         if name in SITES:
             self._url(SITES[name])
             return name
-        dotted = re.sub(r"\s+dot\s+", ".", target.lower()).strip(" .!?")
-        if re.fullmatch(r"(www\.)?[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|org|net|edu|gov|io|ai|dev|app|co)", dotted):
+        if is_site:
             self._url("https://" + dotted)
             return dotted
-        return None
+        fits = self.projects.find(name) if guess else []
+        return self.projects.open(fits[0], self._run) if len(fits) == 1 else None
 
     # ---- timers ----
     def due(self):
@@ -2405,9 +2557,9 @@ class Skills:
         """Return what to say if this is a direct command, otherwise None."""
         s = self.tidy(said)
         taken = lambda name: phrases.is_goodbye(name) or phrases.is_shutdown(name) or self._understands(name)
-        return self._about_her(s) or self.meetings.handle(self.tidy(said, lower=False)) or self.routines.edit(s, self._understands, taken) or self.memory.handle(s, said) \
+        return self._about_her(s) or self._which_project(s) or self.meetings.handle(self.tidy(said, lower=False)) or self.routines.edit(s, self._understands, taken) or self.memory.handle(s, said) \
             or self.planner.handle(self.tidy(said, lower=False)) or self._routine(s) or self.agenda.brief(s, self.weather, phrases.OWNER) or self._several(s) or self._one(s) \
-            or self.planner.missed(s)
+            or self.planner.change(s) or self.planner.missed(s)
 
     def _one(self, said):
         """Do a single command.
@@ -2422,7 +2574,7 @@ class Skills:
             s = "open spotify"
 
         for command in (self._open_spotify, self._timer, self._clock, self.agenda.handle, self._sound,
-                        self._lock, self._youtube, self._play_song, self._google, self._open_things):
+                        self._lock, self._youtube, self._play_song, self._google, self._open_project, self._open_things):
             reply = command(s)
             if reply:
                 return reply
@@ -2438,7 +2590,7 @@ class Skills:
         trial.timers, trial.spotify = list(self.timers), None
         trial.agenda = type("Quick", (), {"handle": lambda _, s: "ok" if self.agenda.understand(s) else None})()
         reply = trial._one(step)
-        return bool(reply) and not reply.startswith("I couldn't find an app")
+        return bool(reply) and not reply.startswith(("I couldn't find a", "Which one?"))
 
     def _several(self, s):
         """"Open Discord, set the volume to 40 and play Drake" is three commands."""
@@ -2517,17 +2669,29 @@ class Skills:
 
         The numbers are Windows key codes: 173 mute, 174 down, 175 up, 176 next, 177 back, 179 play or pause.
         """
-        m = re.search(r"(?:volume|sound)\s+(?:to|at)\s+(\d+)", s)
-        if m:
-            v = min(100, int(m.group(1)))
-            # Each key press is 2 percent, so go all the way down first and then count up
-            self.popup.send("KEYS", "174 50")
-            self.popup.send("KEYS", f"175 {round(v / 2)}")
-            return f"Volume set to about {v} percent."
+        s = re.sub(r"\s+(please|for me|right now|now|thanks|thank you)$", "", s)
+        change = volume(s)
+        if change:
+            # Each key press is 2 percent. To set it, go all the way down first and then count up
+            if change[0] == "set":
+                self.popup.send("KEYS", "174 50")
+                if change[1]:
+                    self.popup.send("KEYS", f"175 {round(change[1] / 2)}")
+                return f"Volume set to about {change[1]} percent."
+            if change[0] == "mute":
+                self.popup.send("KEYS", "173 1")
+                return "Okay."
+            self.popup.send("KEYS", f"{175 if change[0] == 'up' else 174} {max(1, round(change[1] / 2))}")
+            return f"Turned it {change[0]}."
+        if STOP_MUSIC.fullmatch(s):
+            self.popup.send("KEYS", "179 1")
+            return "Okay."
+        if NEXT_SONG.fullmatch(s):
+            self.popup.send("KEYS", "176 1")
+            return "Skipping."
+        if wants_music(s):
+            return self._any_music()
         for pattern, key, times, reply in (
-            (r"(turn|crank) (it|the (volume|music|sound)|the volume) up|turn up the (volume|music|sound)|volume up|louder|raise the volume", 175, 5, "Turned it up."),
-            (r"turn (it|the (volume|music|sound)) down|turn down the (volume|music|sound)|volume down|quieter|lower the volume", 174, 5, "Turned it down."),
-            (r"(un)?mute( (it|the (sound|volume|computer|laptop)|my (computer|laptop)))?", 173, 1, "Okay."),
             (r"(next|skip)( (this|the|that))?( (song|track|one))?|(hit |press )(next|skip)|skip it|play the next (song|track)", 176, 1, "Skipping."),
             (r"(previous|last) (song|track)|go back a (song|track)|play the (previous|last) (song|track)", 177, 1, "Going back."),
             (r"(hit |press |click )?(the )?(play|pause|resume|unpause)( button)?( on spotify)?|"
@@ -2539,6 +2703,13 @@ class Skills:
                 self.popup.send("KEYS", f"{key} {times}")
                 return reply
         return None
+
+    def _any_music(self):
+        """"Play music", without saying which. Spotify carries on with whatever you had on last."""
+        if self.spotify:
+            return self.spotify.resume(lambda: self._open("spotify"))
+        self._open("spotify")
+        return "Opening Spotify. Press play on what you want, or tell me a song."
 
     def _lock(self, s):
         """Lock the screen."""
@@ -2561,6 +2732,11 @@ class Skills:
 
     def _play_song(self, s):
         """Play a chosen song, artist or album on Spotify."""
+        if wanted := wanted_song(re.sub(r"\s+(?:please|for me)$", "", s)):
+            s = "play " + wanted
+        if re.fullmatch(r"(?:play|put on|open|shuffle|start) (?:my |the )?(?:liked|saved|favou?rite) (?:songs|music|playlist)(?: on spotify)?", s):
+            self._url("spotify:collection:tracks")  # Spotify doesn't let her press play on these
+            return "Here are your liked songs. Press play on Spotify."
         m = re.match(r"(?:play|put on|search spotify for|start playing)\s+(?:me )?(?:the song |some |a song called )?(.+?)(?:\s+(?:on|in|from) spotify)?$", s)
         if m and not re.search(r"\b(game|games|with me|trivia|chess|a role|devil's advocate|along)\b", s):
             if self.spotify:
@@ -2577,22 +2753,63 @@ class Skills:
             return f"Here's what Google has for {m.group(1)}."
         return None
 
+    def _open_project(self, s):
+        """"Open the Sanctum project", "open Sanctum in VS Code" or "let's work on Sanctum".
+
+        Just "open Sanctum" works too, and is handled with the apps in _open.
+        """
+        m = re.fullmatch(r"(?:open up|open|launch|start|pull up|bring up|go to|load)\s+(?:(?:the |my )?project (?:called |named )?(.+)|"
+                         r"(.+?) (?:project|repo|repository|codebase|(?:folder )?(?:in|with|on) (?:vs ?code|visual studio code)))", s)
+        work = re.fullmatch(r"(?:let's |i want to |i'm going to |time to )?(?:start |keep |get back to )?(?:work|working|code|coding) on (.+?)(?: project)?", s)
+        if not m and not work:
+            return None
+        m = None if work else m  # "start working on the Sanctum project" fits both
+        name = re.sub(r"^(?:the|my|our)\s+", "", (m.group(1) or m.group(2)) if m else work.group(1))
+        name = re.sub(r"\s+(?:project|repo|folder)$", "", name)
+        fits = self.projects.find(name, sure=bool(m))
+        if len(fits) == 1:
+            return f"Opening {self.projects.open(fits[0], self._run)}."
+        if fits:
+            return self._ask_which(fits)
+        return f"I couldn't find a project called {name}." if m else None  # "work on my essay" is just talk
+
+    def _ask_which(self, names):
+        self.which = (time.time(), names)
+        shown = names[:4]
+        return f"Which one? I found {', '.join(shown[:-1])} and {shown[-1]}" + (f", plus {len(names) - 4} more." if len(names) > 4 else ".")
+
+    def _which_project(self, s):
+        """The answer to "which one?". Anything that isn't one of the names is treated as something new."""
+        (asked, names), self.which = self.which, (0.0, [])
+        if time.time() - asked > 60:
+            return None
+        s = re.sub(r"^(?:(?:open|the|my|i meant|i mean|it's)\s+)+|\s+(?:one|project|please)$", "", s)
+        order = {"first": 0, "second": 1, "third": 2, "fourth": 3}.get(s)
+        fits = [names[order]] if order is not None and order < len(names) else self.projects.find(s, names)
+        if len(fits) == 1:
+            return f"Opening {self.projects.open(fits[0], self._run)}."
+        return self._ask_which(fits) if fits else None
+
     def _open_things(self, s):
         """Open one or more apps or websites by name."""
         m = re.match(r"(open up|open|launch|start|pull up|bring up|go to)\s+(.+)$", s)
         if m:
-            opened = self._open(m.group(2))
+            guess = m.group(1) in ("open", "open up", "launch", "pull up")  # "go to class" is not about a project
+            opened = self._open(m.group(2), guess)
             if opened:
                 return f"Opening {self._pretty(opened)}."
             parts = re.split(r",?\s+and\s+|,\s*", m.group(2))
             if len(parts) > 1:
-                got = [(p, self._open(p)) for p in parts]
+                got = [(p, self._open(p, guess)) for p in parts]
                 ok = [self._pretty(o) for _, o in got if o]
                 bad = [p for p, o in got if not o]
                 if ok:
                     return f"Opening {' and '.join(ok)}." + (f" I couldn't find {' or '.join(bad)}." if bad else "")
+            fits = self.projects.find(m.group(2)) if guess else []
+            if len(fits) > 1:
+                return self._ask_which(fits)
             if m.group(1) in ("open", "open up", "launch"):
-                return f"I couldn't find an app or site called {m.group(2)}."
+                return f"I couldn't find an app, site or project called {m.group(2)}."
         return None
 
     @staticmethod
@@ -2604,7 +2821,7 @@ class Skills:
     def _pretty(name):
         special = {"visual studio code": "VS Code", "youtube": "YouTube", "github": "GitHub", "chatgpt": "ChatGPT",
                    "linkedin": "LinkedIn", "tiktok": "TikTok", "leetcode": "LeetCode", "gmail": "Gmail"}
-        return special.get(name, name if "." in name else name.title())
+        return special.get(name, name if "." in name or re.search(r" in (VS Code|File Explorer)", name) else name.title())
 FILE_END
 cat > "$S/speech.py" <<'FILE_END'
 """Text to speech (Piper) and speech to text (Whisper). Both run on this computer."""
@@ -2688,7 +2905,18 @@ API, ACCOUNTS = "https://api.spotify.com/v1", "https://accounts.spotify.com"
 PORT = 8898
 REDIRECT = f"http://127.0.0.1:{PORT}/callback"
 SCOPES = "user-read-playback-state user-modify-playback-state"
+NOT_READY = "I opened Spotify, but it isn't ready yet. Ask me again in a moment."
+NOT_ALLOWED = "Spotify wouldn't let me do that."
 EXPIRED = "Your Spotify sign in ran out. Run Setup Symphony again and pick 2."
+
+
+# Kinds of music and moods. For these a playlist is a better answer than a song with that name
+KINDS = set("""rap hip hop hiphop r&b rnb jazz pop rock country gospel lofi lo-fi classical house techno edm drill trap soul reggae afrobeats afrobeat amapiano kpop k-pop
+    latin salsa indie metal punk blues funk disco folk christian worship chill sad happy workout gym study studying focus party sleep sleeping relaxing calm hype upbeat love
+    old new school throwback throwbacks driving morning christmas holiday summer winter coding cooking cleaning running piano instrumental acoustic dance 80s 90s 2000s
+    and the for to a good best top hits vibe vibes beats""".split())
+MUSIC_WORDS = r"(?:music|songs?|tunes|playlist|mix|vibes|beats|radio)"
+SOMETHING = "lofi beats"  # what she plays for "play music" if you have never played anything
 
 
 class SpotifyError(Exception):
@@ -2721,6 +2949,9 @@ class Spotify:
     def save(self, token):
         self.saved.update(access=token["access_token"], expires=time.time() + token["expires_in"] - 60,
                           refresh=token.get("refresh_token") or self.saved.get("refresh"))
+        self._keep()
+
+    def _keep(self):
         temp = SAVED.with_suffix(".tmp")
         with open(os.open(temp, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600), "w") as f:
             json.dump(self.saved, f)
@@ -2739,7 +2970,7 @@ class Spotify:
             raise SpotifyError(EXPIRED)
         if r.status_code == 403:
             print(f"  (spotify 403: {r.text[:200]})", flush=True)
-            raise SpotifyError("Spotify needs Premium for that." if "PREMIUM" in r.text.upper() else "Spotify wouldn't let me do that.")
+            raise SpotifyError("Spotify needs Premium for that." if "PREMIUM" in r.text.upper() else NOT_ALLOWED)
         if r.status_code == 429:
             raise SpotifyError("Spotify is asking me to slow down. Try again in a minute.")
         return r
@@ -2761,6 +2992,20 @@ class Spotify:
                 return None
             a = max(hits, key=lambda x: alike(x["name"], title) + (alike(x["artists"][0]["name"], artist) if artist else 0))
             return f"the album {a['name']} by {a['artists'][0]['name']}", {"context_uri": a["uri"]}
+
+        # "Songs by Drake" and "Drake songs" mean the artist, "rap" and "music for studying" mean a playlist
+        m = re.match(rf"(?:some |any )?(?:{MUSIC_WORDS}|something|anything|stuff) (?:by|from) (.+)$", text)
+        who = m.group(1) if m else re.sub(rf"\s+{MUSIC_WORDS}$", "", text)
+        kind = all(w in KINDS for w in who.split())
+        if who != text and not kind:
+            hits = self._search(who, "artist")
+            best = max(hits, key=lambda x: alike(x["name"], who), default=None)
+            if best and alike(best["name"], who) > 0.8:
+                return best["name"], {"context_uri": best["uri"]}
+        if kind or re.search(r"\bplaylist$|^(?:music|songs|beats) (?:for|to)\b", text):
+            hits = self._search(text if kind and who == text else text.replace(" playlist", ""), "playlist")
+            if hits:
+                return f"the playlist {hits[0]['name']}", {"context_uri": hits[0]["uri"]}
 
         title, _, artist = text.rpartition(" by ") if " by " in text else (text, "", "")
         if not artist:
@@ -2796,37 +3041,76 @@ class Spotify:
         computers = [d for d in devices if d["type"] == "Computer"]
         return next((d for d in devices if d["is_active"]), (computers or devices or [None])[0])
 
-    def play(self, request, open_app):
-        try:
-            found = self.find(request)
-            if not found:
-                return f"I couldn't find {request} on Spotify."
-            name, body = found
+    def _ready(self, open_app):
+        """Something to play on. Opens Spotify if it is closed. None if it takes too long."""
+        device = self._device()
+        if device:
+            return device
+        open_app()
+        for _ in range(20):
+            time.sleep(1)
             device = self._device()
-            if not device:
-                open_app()
-                for _ in range(20):
-                    time.sleep(1)
-                    device = self._device()
-                    if device:
-                        time.sleep(1)
-                        break
-                else:
-                    return "I opened Spotify, but it isn't ready yet. Ask me again in a moment."
+            if device:
+                time.sleep(1)
+                return device
+        return None
+
+    def _press_play(self, device, body=None):
+        """Without a body, Spotify carries on with what was on before."""
+        r = self.call("PUT", "/me/player/play", params={"device_id": device["id"]}, json=body)
+        if r.status_code == 404:  # the player was asleep; wake it and retry once
+            self.call("PUT", "/me/player", json={"device_ids": [device["id"]], "play": False})
+            time.sleep(1.5)
             r = self.call("PUT", "/me/player/play", params={"device_id": device["id"]}, json=body)
-            if r.status_code == 404:  # the player was asleep; wake it and retry once
-                self.call("PUT", "/me/player", json={"device_ids": [device["id"]], "play": False})
-                time.sleep(1.5)
-                r = self.call("PUT", "/me/player/play", params={"device_id": device["id"]}, json=body)
-            if r.status_code >= 400:
-                print(f"  (spotify {r.status_code}: {r.text[:200]})", flush=True)
-                return "Spotify had trouble starting that."
-            return f"Playing {name}."
+        return r
+
+    def resume(self, open_app):
+        """"Play music": carry on with what was on last. If there is nothing, play what she played last."""
+        try:
+            now = self.call("GET", "/me/player")
+            if now.status_code == 200 and now.json().get("is_playing"):
+                return "It's already playing."
+            device = self._ready(open_app)
+            if not device:
+                return NOT_READY
+            try:
+                if self._press_play(device).status_code < 400:
+                    return "Playing your music."
+            except SpotifyError as e:
+                if str(e) != NOT_ALLOWED:
+                    raise
+            # Spotify says no when it has nothing to carry on with
+            last = self.saved.get("last")
+            return self._start(*last, open_app) if last else self.play(SOMETHING, open_app)
         except SpotifyError as e:
             return str(e)
         except (httpx.HTTPError, KeyError, ValueError) as e:
             print(f"  (spotify: {type(e).__name__}: {e})", flush=True)
             return "I couldn't reach Spotify."
+
+    def play(self, request, open_app):
+        try:
+            found = self.find(request)
+            if not found:
+                return f"I couldn't find {request} on Spotify."
+            return self._start(*found, open_app)
+        except SpotifyError as e:
+            return str(e)
+        except (httpx.HTTPError, KeyError, ValueError) as e:
+            print(f"  (spotify: {type(e).__name__}: {e})", flush=True)
+            return "I couldn't reach Spotify."
+
+    def _start(self, name, body, open_app):
+        device = self._ready(open_app)
+        if not device:
+            return NOT_READY
+        r = self._press_play(device, body)
+        if r.status_code >= 400:
+            print(f"  (spotify {r.status_code}: {r.text[:200]})", flush=True)
+            return "Spotify had trouble starting that."
+        self.saved["last"] = [name, body]
+        self._keep()
+        return f"Playing {name}."
 
 
 def login():
@@ -3399,6 +3683,128 @@ class Wake:
                     self.streak = self.streak + 1 if self.last > self.limit else 0
                     hit = hit or self.streak >= self.need
         return hit
+FILE_END
+cat > "$S/wording.py" <<'FILE_END'
+"""Works out what you mean when you ask for music or volume in your own words.
+
+There is no AI in here, so it takes no time. It looks at which words are there, in any order. To keep
+it from guessing wrong, every word has to be one that fits, so "turn it up" is about the volume but
+"turn up the heat" and "what is the volume of a cube" are not.
+"""
+import re
+
+TENS = {"ten": 10, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90, "hundred": 100}
+SMALL = {w: n for n, w in enumerate("zero one two three four five six seven eight nine".split())}
+
+EXTRA = set("a an the my this that that's it its it's is so too way very please just can could you would will i i'd we me us for now right again to at by of on and be s more some thanks "
+            "hey yo ok okay percent".split())
+SOUND = {"volume", "sound", "audio", "loudness"}
+PLAYING = {"it", "that", "this", "music", "song", "songs", "track", "tunes", "spotify", "video", "youtube", "laptop", "computer", "speaker", "speakers"}
+UP = {"up", "increase", "raise", "boost", "bump", "louder", "higher", "crank", "blast"}
+DOWN = {"down", "decrease", "lower", "reduce", "drop", "quieter", "softer"}
+MOVE = {"turn", "put", "make", "set", "bring", "change", "adjust", "get", "move", "crank", "bump", "blast", "pump", "take", "want", "need"}
+LITTLE, LOTS = {"bit", "little", "tiny", "slightly", "touch", "notch"}, {"lot", "much", "really"}
+MOST = {"max", "maximum", "full", "maxed"}
+LEAST = {"min", "minimum"}
+CANT_HEAR = {"can't", "cant", "cannot", "barely", "hardly", "hear", "you"}
+
+
+def _number(words):
+    """The number in "to 50", "to fifty" or "to twenty five"."""
+    total = None
+    for w in words:
+        n = int(w) if w.isdigit() else TENS.get(w, SMALL.get(w))
+        if n is not None:
+            total = n if total is None else total + n
+    return total
+
+
+def volume(s):
+    """Returns ("set", percent), ("up", percent), ("down", percent), ("mute",) or None if it isn't about the volume."""
+    s = s.lower().replace("\u2019", "'").replace("%", " percent")
+    words = re.findall(r"[a-z']+|\d+", s)
+    have = set(words)
+    if not words or len(words) > 14 or words[0] in ("is", "are", "do", "does", "did", "why", "how", "what", "who", "when", "where") or re.search(r"\bvolume of\b", s):
+        return None
+    if re.fullmatch(r"(?:please )?(?:(?:un)?mute|silence|quiet)(?: (?:it|that|the|my|this|sound|music|audio|volume|song|video|laptop|computer|spotify|everything|please))*", s.strip(" .?!")) \
+            or ({"off"} & have and SOUND & have and have <= EXTRA | SOUND | {"turn", "shut", "off", "all"}):
+        return ("mute",) if have != {"quiet"} else ("down", 10)
+    number = _number(words)
+    numbers = {w for w in words if w.isdigit() or w in TENS or w in SMALL}
+    known = EXTRA | SOUND | PLAYING | UP | DOWN | MOVE | LITTLE | LOTS | MOST | LEAST | CANT_HEAR | numbers | {"loud", "quiet", "low", "high", "soft", "all", "half", "halfway", "level", "go"}
+    if not have <= known:
+        return None
+
+    named = bool(SOUND & have)
+    if "hear" in have:  # "I can't hear it", "I can barely hear you"
+        return ("up", 10) if have & {"can't", "cant", "cannot", "barely", "hardly"} else None
+    if {"too", "so", "way", "very"} & have and not MOVE & have:  # "it's too loud"
+        if {"loud", "high"} & have and (named or "loud" in have):
+            return ("down", 10)
+        if {"quiet", "low", "soft"} & have and (named or "quiet" in have):
+            return ("up", 10)
+    # Without the word volume, only things people say about sound count: "turn it up", "make it louder", "lower the music"
+    turned = {"up", "down"} & have and {"turn", "crank", "bring", "bump", "pump"} & have and PLAYING & have
+    if not (named or turned or {"louder", "quieter", "softer", "crank", "blast"} & have or (DOWN | UP) & have and {"music", "song"} & have
+            or number is not None and "music" in have or have in ({"lower", "it"}, {"raise", "it"}) or ({"loud", "quiet"} & have and "make" in have)):
+        return None
+
+    up, down = bool(UP & have or {"loud"} & have), bool(DOWN & have or {"quiet", "soft"} & have)
+    if MOST & have or ("all" in have and "way" in have and up and not down):
+        return ("set", 100)
+    if LEAST & have or ("all" in have and "way" in have and down):
+        return ("set", 0)
+    if "half" in have or "halfway" in have:
+        return ("set", 50)
+    if number is not None:
+        if re.search(r"\bby\b", s) and (up or down):
+            return ("up" if up and not down else "down", min(100, number))
+        # In "increase the volume 20" there is no "to", but a number on its own still means where to put it
+        return ("set", min(100, number))
+    if up == down:
+        return None
+    return ("up" if up else "down", 4 if LITTLE & have else 24 if LOTS & have else 10)
+
+
+# ---- music ----
+MUSIC = {"music", "song", "songs", "tunes", "tune", "track", "tracks", "spotify"}
+ANYTHING = {"something", "anything", "whatever", "stuff"}
+START = {"play", "put", "start", "throw", "resume", "continue", "unpause", "shuffle", "blast", "hit", "bump", "playing", "turn", "need", "want", "wanna", "gimme", "give", "get", "let's", "lets"}
+MUSIC_EXTRA = EXTRA | set("i'm like love feel hear listen listening have with us any good nice random back up gotta got going want wanna let need go ahead keep little bit no matter you".split())
+
+
+def wants_music(s):
+    """True for "play some music", "put something on" or just "music", when no song or artist is named."""
+    words = re.findall(r"[a-z']+|\d+", s.lower().replace("\u2019", "'"))
+    have = set(words)
+    if not words or not have <= MUSIC | ANYTHING | START | MUSIC_EXTRA or have & {"off", "no"}:
+        return False
+    if not MUSIC & have:  # "play something" is music, "give me something" is not
+        return bool(ANYTHING & have) and ("play" in have or {"put", "on"} <= have or {"throw", "on"} <= have)
+    if have <= MUSIC - {"spotify", "song", "track", "tune"} | {"please", "some", "now"}:
+        return True  # just "music please"
+    if {"hear", "listen", "listening"} & have:
+        return bool(have & {"want", "wanna", "let's", "lets", "let", "like", "can", "gotta", "need", "could", "feel"}) and not have & {"you"}
+    if "turn" in have:
+        return "on" in have or "back" in have
+    return bool(START & have) and not ({"i", "love"} <= have or {"i", "like"} <= have)
+
+
+STOP_MUSIC = re.compile(r"(?:(?:turn|shut|cut|switch) (?:the |my |this |that )?(?:music|song|spotify|it) off|(?:turn|shut|cut|switch) off (?:the |my |this |that )?(?:music|song|spotify)|"
+                        r"(?:cut|kill|end|quit|stop|pause) (?:the |my |this |that |playing )*(?:music|song|songs|spotify|tunes)|no more (?:music|songs)|(?:stop|pause) (?:spotify|playing)(?: (?:music|songs|spotify))?)")
+NEXT_SONG = re.compile(r"(?:(?:go|skip|move) (?:on )?to (?:the )?next(?: (?:song|track|one))?|(?:play |put on )?(?:the )?next (?:song|track|one)|(?:change|switch|skip) (?:the |this |that )?(?:song|track|music|one)|"
+                       r"(?:play|put on) (?:something else|(?:a |some )?(?:different|another|other) (?:song|songs|track|music|one))|(?:a )?different song|i (?:don't|do not) (?:like|want) this (?:song|one)|(?:i )?hate this song)")
+# "Put some Drake on", "I want to hear Drake"
+WANTED = re.compile(r"(?:(?:put|throw|turn) (?:on )?some (?P<a>.+?)(?: on)?|(?:put|throw) on (?P<b>.+)|(?:i want to|i wanna|i'd like to|i would like to|let me|let's|can i|can we|i need to|i feel like) "
+                    r"(?:hear|listen to|listening to) (?:some |the song )?(?P<c>.+))")
+NOT_MUSIC = re.compile(r"\b(?:jokes?|story|stories|you|your|about|what|how|why|news|weather|calendar|schedule|speech|podcast|effort|clothes|shoes|lights?|coffee|water|weight|book|opinion|thoughts?|more|it|this|that|them)\b")
+
+
+def wanted_song(s):
+    """The song or artist in "put some Drake on", or None."""
+    m = WANTED.fullmatch(s)
+    name = m and (m.group("a") or m.group("b") or m.group("c"))
+    return name if name and not NOT_MUSIC.search(name) and len(name.split()) <= 9 else None
 FILE_END
 cat > "$S/run.sh" <<'FILE_END'
 # Started hidden by Hey-Symphony.bat. Everything she prints goes to log.txt.

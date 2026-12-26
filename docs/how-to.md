@@ -4,6 +4,8 @@
 
 * [Talk to her](#talk-to-her)
 * [Keyboard shortcut](#keyboard-shortcut)
+* [Music and volume](#music-and-volume)
+* [Coding projects](#coding-projects)
 * [Routines](#routines)
 * [Google Calendar](#google-calendar)
 * [Meeting notes](#meeting-notes)
@@ -30,6 +32,25 @@ Press **Ctrl + Alt + Y** in any app and start talking. You don't have to say her
 * Shift + ` is one of the choices, but then you can't type ~ in any app while she is on.
 * The simpler popup, which only shows up if the island can't run, doesn't have the shortcut.
 
+## Music and volume
+
+You don't need exact words. "Play music", "put something on" and "I want to listen to music" all go to Spotify and carry on with
+what you had on last. If there is nothing to carry on with, she plays the last thing you asked her for.
+
+* "Play Drake", "play something by Drake" or "put some Drake on"
+* "Play some jazz" or "play music for studying" finds a playlist
+* "Change the song" or "I don't like this song" skips it, and "turn off the music" pauses it
+* "Increase the volume", "make it louder", "it's too loud", "volume 50" or "turn it all the way up"
+
+## Coding projects
+
+"Open CampusMaps" opens that folder in VS Code. You can also say "open the CampusMaps project" or "let's work on CampusMaps", and
+part of the name is enough. If more than one fits, she asks which one.
+
+She looks at the folders in your Windows home folder, Desktop, Documents and the usual places for code, like `source/repos` and
+`IdeaProjects`. To add a place, change `PROJECT_PLACES` in [app/settings.py](../app/settings.py). If an app or website has the same name, that opens
+first, so add the word "project".
+
 ## Routines
 
 She starts with "work mode" and "study mode". Make or change one by voice:
@@ -46,6 +67,7 @@ Once it is [connected](setup.md#step-4-connect-google-calendar-optional), you ca
 * "Am I free Friday at 3?"
 * "What's my next meeting?"
 * "When is my exam?"
+* "What's happening tomorrow?" or just "Calendar"
 * "Good morning" or "Give me my brief" for the date, the weather and your day. After 8 PM it covers tomorrow.
 
 And add to it, in whatever words come out:
@@ -56,7 +78,8 @@ And add to it, in whatever words come out:
 * "Undo that", within two minutes, takes it back off
 
 If you leave out the day, she asks. If you leave out the time, reminders go off at 9 AM and she tells you so. "Remind me in
-20 minutes to check the oven" is spoken by her instead, so she has to be on. She can't make repeating events yet.
+20 minutes to check the oven" is spoken by her instead, so she has to be on. She can't make repeating events yet, and she
+can't change or delete things on your calendar. If you ask, she opens it so you can.
 
 ## Meeting notes
 

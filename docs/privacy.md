@@ -17,4 +17,5 @@
 * The language model is small and runs without a graphics card, so answers to open questions can take 10 seconds
   or more. It can be wrong, and it is weak at hard math and long tasks.
 * She checks your voice only on "Hey Symphony", not on what comes after it or when you use the keyboard shortcut.
-* She can add to your calendar but not edit or delete things you made, and she cannot see your files or email.
+* She can add to your calendar but not edit or delete things you made, and she cannot read your files or email. To open a
+  project she only looks at the names of your folders.

@@ -26,7 +26,8 @@ Everything except the island runs in Linux through [WSL](https://learn.microsoft
 * **Voice ID.** Two speaker models are combined, because together they make fewer mistakes. You say the
   phrase 10 times, echo is added to copies of it so she also knows you from across the room, and the
   cutoff is fitted to your voice.
-* **Fast answers.** Commands are matched by rules and never wait for the language model. Longer answers
+* **Fast answers.** Commands are matched by rules and never wait for the language model. For music and volume she looks at which
+  words are there, in any order, so "make it a bit louder" works without anyone listing it. Longer answers
   are spoken one sentence at a time while the rest is still being written.
 * **The island.** It is a WPF window written in C# inside a PowerShell script, so nothing has to be
   compiled or installed on Windows. If it cannot run, a simpler popup takes over.
