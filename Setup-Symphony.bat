@@ -2062,17 +2062,21 @@ HOLD = {"ctrl": (2, "Ctrl"), "control": (2, "Ctrl"), "alt": (1, "Alt"), "shift":
 
 def read_keys(text):
     """Turn "ctrl+alt+y" into (3, 89, "Ctrl + Alt + Y"), which is what Windows needs. None if it can't be used."""
-    parts = [p for p in re.split(r"[\s+]+", text.lower()) if p]
+    parts = [p for p in re.split(r"[\s+]+", text.lower()) if p and p != "and"]
     if not parts:
         return None
     *held, key = parts
     if any(h not in HOLD for h in held):
         return None
     held = dict(HOLD[h] for h in held)  # the same key twice only counts once
-    # With only one key held, it could take over things like Ctrl + C in every app
-    if len(held) < 2:
+    backtick = key in ("`", "~", "backtick", "tilde")  # the key above Tab
+    # With only one key held, it could take over things like Ctrl + C in every app. The key above Tab
+    # is rarely used, so one is enough there.
+    if len(held) < (1 if backtick else 2):
         return None
-    if re.fullmatch(r"[a-z0-9]", key):
+    if backtick:
+        code, key = 192, "`"
+    elif re.fullmatch(r"[a-z0-9]", key):
         code = ord(key.upper())
     elif key == "space":
         code = 32
@@ -2107,9 +2111,12 @@ def main():
         if keys or text == "off":
             HOME.mkdir(exist_ok=True)
             SAVED.write_text(text)
+            if keys and keys[:2] == (4, 192):
+                print("Heads up: this is how you type ~, so you can't type that in any app while she is on.")
             print(f"Saved. {'Press ' + keys[2] + ' to talk to her.' if keys else 'The shortcut is off.'}")
             return
         print("That one won't work. Hold at least two of Ctrl, Alt, Shift and Win, plus a letter, a number, Space or F1 to F11.")
+        print("With ` (the key above Tab), holding one is enough.")
 
 
 if __name__ == "__main__":

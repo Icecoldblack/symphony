@@ -248,6 +248,7 @@ Press **Ctrl + Alt + Y** in any app and start talking. You don't have to say her
 * It skips the voice check, since whoever presses it is already at your laptop.
 * During a meeting recording it only reminds you that she is recording.
 * To change it or turn it off, run setup and type 7. If another app already uses the same keys, she tells you.
+* Shift + ` works too, but then you can't type ~ in any app while she is on.
 * The simpler popup, which only shows up if the island can't run, doesn't have the shortcut.
 
 ## Routines

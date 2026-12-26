@@ -11,12 +11,13 @@ from popup import Popup
 
 @pytest.mark.parametrize("typed, keys", [
     ("Ctrl+Alt+Y", (3, 89, "Ctrl + Alt + Y")), ("control + alt + y", (3, 89, "Ctrl + Alt + Y")), ("alt ctrl 5", (3, 53, "Ctrl + Alt + 5")),
-    ("ctrl+shift+space", (6, 32, "Ctrl + Shift + Space")), ("win+alt+f9", (9, 120, "Win + Alt + F9"))])
+    ("ctrl+shift+space", (6, 32, "Ctrl + Shift + Space")), ("win+alt+f9", (9, 120, "Win + Alt + F9")),
+    ("shift+`", (4, 192, "Shift + `")), ("Shift and `", (4, 192, "Shift + `")), ("shift+~", (4, 192, "Shift + `")), ("alt + backtick", (1, 192, "Alt + `"))])
 def test_reads_shortcuts(typed, keys):
     assert shortcut.read_keys(typed) == keys
 
 
-@pytest.mark.parametrize("typed", ["", "+", "y", "ctrl", "ctrl+c", "shift+a", "ctrl+ctrl+c", "ctrl+control+c", "ctrl+alt", "ctrl+alt+f12", "ctrl+alt+delete", "cat+alt+y"])
+@pytest.mark.parametrize("typed", ["", "+", "y", "`", "~", "ctrl", "ctrl+c", "shift+a", "ctrl+ctrl+c", "ctrl+control+c", "ctrl+alt", "ctrl+alt+f12", "ctrl+alt+delete", "cat+alt+y"])
 def test_refuses_shortcuts_that_would_get_in_the_way(typed):
     assert shortcut.read_keys(typed) is None
 
@@ -31,6 +32,12 @@ def test_changing_it_in_setup(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr("sys.stdin", io.StringIO("\n"))
     shortcut.main()
     assert shortcut.load()[2] == "Ctrl + Alt + J"
+    monkeypatch.setattr("sys.stdin", io.StringIO("alt+`\n"))
+    shortcut.main()
+    assert "can't type" not in capsys.readouterr().out and shortcut.load() == (1, 192, "Alt + `")
+    monkeypatch.setattr("sys.stdin", io.StringIO("shift+`\n"))
+    shortcut.main()
+    assert "can't type" in capsys.readouterr().out and shortcut.load() == (4, 192, "Shift + `")
     monkeypatch.setattr("sys.stdin", io.StringIO("off\n"))
     shortcut.main()
     assert shortcut.load() is None
